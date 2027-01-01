@@ -108,3 +108,5 @@ The tests use `playwright-core` with an installed Chrome or Edge; set `CHROME_PA
 ## License
 
 [MIT](LICENSE)
+
+The toolbar popup bundles JetBrains Mono, licensed under the [SIL Open Font License 1.1](src/fonts/OFL.txt).
