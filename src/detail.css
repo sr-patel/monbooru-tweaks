@@ -73,19 +73,26 @@
   position: relative;
 }
 
+/* Monbooru draws the summary arrow as a "▼ " ::before with a trailing
+   space. Turning the summary into a flex row collapses that space and jams
+   the arrow against the title, so the summary keeps its own layout and the
+   gear sits in the right padding instead. */
 .detail-meta-panel > summary:has(> .mtm-meta-gear) {
-  display: flex;
-  align-items: center;
+  position: relative;
+  padding-right: 38px;
 }
 
 .mtm-meta-gear {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: none;
   width: 22px;
   height: 20px;
-  margin: -2px -4px -2px auto;
+  margin: 0;
   padding: 0;
   color: var(--fg-dim, #a7a09a);
   background: transparent;
@@ -217,8 +224,28 @@
   overflow-wrap: anywhere;
 }
 
+.mtm-meta-derived-link {
+  color: var(--link, #d26376);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.mtm-meta-derived-link:hover {
+  text-decoration: underline;
+}
+
+.mtm-meta-derived-link:focus-visible {
+  outline: 2px solid var(--accent, #d26376);
+  outline-offset: 2px;
+}
+
 @media (pointer: coarse) {
+  .detail-meta-panel > summary:has(> .mtm-meta-gear) {
+    padding-right: 44px;
+  }
+
   .mtm-meta-gear {
+    right: 6px;
     width: 28px;
     height: 26px;
   }

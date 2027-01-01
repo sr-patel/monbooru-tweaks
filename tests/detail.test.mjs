@@ -711,6 +711,7 @@ function readDetail(page) {
         const readRow = (tr) => {
           const th = tr.querySelector(':scope > th');
           const td = tr.querySelector(':scope > td');
+          const link = td ? td.querySelector('a') : null;
           return {
             label: th ? th.textContent.replace(/\s+/g, ' ').trim() : '',
             key: tr.getAttribute('data-mtm-meta-key'),
@@ -718,6 +719,9 @@ function readDetail(page) {
             hidden: tr.classList.contains('mtm-meta-hidden'),
             display: getComputedStyle(tr).display,
             value: td ? td.textContent.replace(/\s+/g, ' ').trim() : '',
+            href: link ? link.getAttribute('href') : null,
+            linkTarget: link ? link.getAttribute('target') : null,
+            linkRel: link ? link.getAttribute('rel') : null,
             rect: rect(tr)
           };
         };
@@ -740,11 +744,16 @@ function readDetail(page) {
         return {
           detailsOpen: details ? details.open : null,
           summaryText: summary ? summary.textContent.replace(/\s+/g, ' ').trim() : null,
+          summaryDisplay: summary ? getComputedStyle(summary).display : null,
+          summaryPaddingRight: summary ? getComputedStyle(summary).paddingRight : null,
+          summaryRect: rect(summary),
+          summaryBefore: summary ? getComputedStyle(summary, '::before').content : null,
           rows: rowInfo,
           labels: rowInfo.map((row) => row.label),
           keys: rowInfo.map((row) => row.key),
           visibleLabels: rowInfo.filter((row) => !row.hidden && row.display !== 'none').map((row) => row.label),
           derived: Object.fromEntries(rowInfo.filter((row) => row.derived).map((row) => [row.label, row.value])),
+          derivedLinks: Object.fromEntries(rowInfo.filter((row) => row.derived && row.href).map((row) => [row.label, { href: row.href, target: row.linkTarget, rel: row.linkRel }])),
           gear: gear ? {
             inSummary: !!(summary && gear.parentElement === summary),
             isLastInSummary: !!(summary && summary.lastElementChild === gear),
@@ -754,6 +763,7 @@ function readDetail(page) {
             expanded: gear.getAttribute('aria-expanded'),
             controls: gear.getAttribute('aria-controls'),
             svg: !!gear.querySelector('svg path[d]'),
+            position: getComputedStyle(gear).position,
             rect: rect(gear)
           } : null,
           menu: menu ? {
@@ -2233,16 +2243,28 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     await waitForDetail(page);
     await page.waitForFunction(() => !!document.querySelector('tr[data-mtm-meta-derived="megapixels"]'), null, { timeout: 5000 });
     const m = await readDetail(page);
-    assert.deepEqual(m.meta.labels, ['Image ID', 'Path', 'Folder', 'File name', 'Type', 'Resolution', 'Aspect ratio', 'Megapixels', 'File size', 'Sources'], 'the card lists every field plus the derived rows in order');
-    assert.deepEqual(m.meta.keys, ['image-id', 'path', 'folder', 'file-name', 'type', 'resolution', 'aspect-ratio', 'megapixels', 'file-size', 'sources'], 'each row gets a stable key');
+    assert.deepEqual(m.meta.labels, ['Image ID', 'File URL', 'Path', 'Folder', 'File name', 'Type', 'Resolution', 'Orientation', 'Aspect ratio', 'Megapixels', 'File size', 'Sources'], 'the card lists every field plus the derived rows in order');
+    assert.deepEqual(m.meta.keys, ['image-id', 'file-url', 'path', 'folder', 'file-name', 'type', 'resolution', 'orientation', 'aspect-ratio', 'megapixels', 'file-size', 'sources'], 'each row gets a stable key');
+    assert.equal(m.meta.derived['File URL'], fixture.url + 'images/1/file', 'File URL links to the original file derived from the Image ID');
+    assert.deepEqual(m.meta.derivedLinks['File URL'], { href: fixture.url + 'images/1/file', target: '_blank', rel: 'noopener noreferrer' }, 'File URL is a safe link that opens in a new tab');
     assert.equal(m.meta.derived['File name'], 'pic.png', 'File name comes from Path');
+    assert.equal(m.meta.derived['Orientation'], 'Landscape', 'Orientation comes from Resolution');
     assert.equal(m.meta.derived['Aspect ratio'], '1.50 : 1', 'Aspect ratio comes from Resolution');
     assert.equal(m.meta.derived['Megapixels'], '0.36 MP', 'Megapixels comes from Resolution');
+    assert.equal(m.meta.rows.find((row) => row.label === 'File URL').derived, true, 'File URL is a derived row');
     assert.deepEqual(m.meta.visibleLabels, m.meta.labels, 'all fields are shown by default');
     assert.equal(m.meta.gearCount, 1, 'one gear is added to the Metadata card');
     assert.ok(m.meta.gear, 'the card has its own gear');
     assert.equal(m.meta.gear.inSummary, true, 'the gear lives in the card summary');
     assert.equal(m.meta.gear.isLastInSummary, true);
+    // The gear must not change how Monbooru lays out the summary: its "▼ "
+    // arrow is a ::before whose trailing space only survives in the stock
+    // (non-flex) summary layout.
+    assert.equal(m.meta.summaryDisplay, 'list-item', 'the summary keeps Monbooru\'s own marker layout so the arrow keeps its space');
+    assert.equal(m.meta.gear.position, 'absolute', 'the gear is positioned inside the summary padding');
+    assert.ok(parseFloat(m.meta.summaryPaddingRight) >= m.meta.gear.rect.width + 8, 'the summary keeps room for the gear beside the title (' + m.meta.summaryPaddingRight + ')');
+    assert.ok(m.meta.gear.rect.right <= m.meta.summaryRect.right + 0.5 && m.meta.gear.rect.left >= m.meta.summaryRect.right - 1 - parseFloat(m.meta.summaryPaddingRight), 'the gear stays on the right side of the summary');
+    assert.ok(m.meta.gear.rect.top >= m.meta.summaryRect.top - 0.5 && m.meta.gear.rect.bottom <= m.meta.summaryRect.bottom + 0.5, 'the gear sits inside the summary bar');
     assert.equal(m.meta.gear.label, 'Choose metadata fields');
     assert.equal(m.meta.gear.hasPopup, 'true');
     assert.equal(m.meta.gear.expanded, 'false');
@@ -2317,17 +2339,17 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     assert.equal(one.meta.rows.find((row) => row.label === 'File size').hidden, true);
     assert.equal(one.meta.rows.find((row) => row.label === 'File size').display, 'none', 'a hidden row takes no space');
     assert.equal(one.meta.menu.items.find((item) => item.key === 'file-size').checked, false);
-    assert.deepEqual(one.meta.visibleLabels, ['Image ID', 'Path', 'Folder', 'File name', 'Type', 'Resolution', 'Aspect ratio', 'Megapixels', 'Sources'], 'only the switched-off field is hidden');
+    assert.deepEqual(one.meta.visibleLabels, ['Image ID', 'File URL', 'Path', 'Folder', 'File name', 'Type', 'Resolution', 'Orientation', 'Aspect ratio', 'Megapixels', 'Sources'], 'only the switched-off field is hidden');
     assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '["file-size"]', 'the hidden field is saved by its key');
 
-    // Hide Path, Sources and the derived Aspect ratio too. File name keeps
-    // working while its source Path row is hidden.
+    // Hide Path, Sources and the derived Aspect ratio too. File URL and File
+    // name keep working while their source rows are hidden.
     await page.click('.mtm-meta-panel input[data-mtm-meta-field="path"]');
     await page.click('.mtm-meta-panel input[data-mtm-meta-field="aspect-ratio"]');
     await page.click('.mtm-meta-panel input[data-mtm-meta-field="sources"]');
     await page.waitForFunction(() => document.querySelector('input[data-mtm-meta-field="sources"]').checked === false, null, { timeout: 5000 });
     const several = await readDetail(page);
-    assert.deepEqual(several.meta.visibleLabels, ['Image ID', 'Folder', 'File name', 'Type', 'Resolution', 'Megapixels'], 'each field toggles on its own');
+    assert.deepEqual(several.meta.visibleLabels, ['Image ID', 'File URL', 'Folder', 'File name', 'Type', 'Resolution', 'Orientation', 'Megapixels'], 'each field toggles on its own');
     assert.equal(several.meta.derived['File name'], 'pic.png', 'File name still has its value while Path is hidden');
     assert.equal(several.meta.menuCount, 1, 'toggling does not duplicate the panel');
     assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '["aspect-ratio","file-size","path","sources"]', 'the hidden list is saved sorted');
@@ -2337,11 +2359,11 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     await waitForDetail(page);
     await page.waitForFunction(() => !!document.querySelector('.mtm-meta-gear'), null, { timeout: 5000 });
     const reloaded = await readDetail(page);
-    assert.deepEqual(reloaded.meta.visibleLabels, ['Image ID', 'Folder', 'File name', 'Type', 'Resolution', 'Megapixels'], 'hidden fields stay hidden after a reload');
+    assert.deepEqual(reloaded.meta.visibleLabels, ['Image ID', 'File URL', 'Folder', 'File name', 'Type', 'Resolution', 'Orientation', 'Megapixels'], 'hidden fields stay hidden after a reload');
     assert.equal(reloaded.meta.gear.expanded, 'false', 'the panel starts closed after a reload');
     await page.click('.mtm-meta-gear');
     const reopened = await readDetail(page);
-    assert.deepEqual(reopened.meta.menu.checked, [true, false, true, true, true, true, false, true, false, false], 'the reopened panel shows which fields are hidden');
+    assert.deepEqual(reopened.meta.menu.checked, [true, true, false, true, true, true, true, true, false, true, false, false], 'the reopened panel shows which fields are hidden');
 
     // Switch everything back on from the panel: the default (nothing
     // hidden) is restored and saved as an empty list.
@@ -2467,13 +2489,16 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
       if (typeRow) typeRow.insertAdjacentHTML('afterend', markup);
     }, html);
     await swapResolution(null);
-    await page.waitForFunction(() => !document.querySelector('tr[data-mtm-meta-derived="aspect-ratio"]') && !document.querySelector('tr[data-mtm-meta-derived="megapixels"]'), null, { timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector('tr[data-mtm-meta-derived="orientation"]') && !document.querySelector('tr[data-mtm-meta-derived="aspect-ratio"]') && !document.querySelector('tr[data-mtm-meta-derived="megapixels"]'), null, { timeout: 5000 });
     const noResolution = await readDetail(page);
+    assert.equal(noResolution.meta.derived['Orientation'], undefined, 'Orientation goes away with Resolution');
     assert.equal(noResolution.meta.derived['Aspect ratio'], undefined, 'Aspect ratio goes away with Resolution');
     assert.equal(noResolution.meta.derived['Megapixels'], undefined, 'Megapixels goes away with Resolution');
-    assert.equal(noResolution.meta.menu.labels.includes('Aspect ratio'), false, 'its switches go too');
+    assert.equal(noResolution.meta.menu.labels.includes('Orientation'), false, 'its switch goes too');
+    assert.equal(noResolution.meta.menu.labels.includes('Aspect ratio'), false, 'its switch goes too');
     assert.equal(noResolution.meta.menu.labels.includes('Megapixels'), false);
     assert.equal(noResolution.meta.derived['File name'], 'pic.png', 'File name is unaffected');
+    assert.equal(noResolution.meta.derived['File URL'], fixture.url + 'images/1/file', 'File URL is unaffected');
 
     await swapResolution('<tr><th>Resolution</th><td>1920 &times; 1080</td></tr>');
     await page.waitForFunction(() => {
@@ -2481,11 +2506,63 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
       return !!(row && row.textContent.includes('2.07 MP'));
     }, null, { timeout: 5000 });
     const hd = await readDetail(page);
+    assert.equal(hd.meta.derived['Orientation'], 'Landscape', 'Orientation follows the new Resolution');
     assert.equal(hd.meta.derived['Aspect ratio'], '1.78 : 1', 'Aspect ratio follows the new Resolution');
     assert.equal(hd.meta.derived['Megapixels'], '2.07 MP', 'Megapixels follows the new Resolution');
-    assert.deepEqual(hd.meta.labels.slice(hd.meta.labels.indexOf('Resolution'), hd.meta.labels.indexOf('Resolution') + 3), ['Resolution', 'Aspect ratio', 'Megapixels'], 'the derived rows sit right under Resolution again');
-    assert.equal(hd.meta.menu.labels.includes('Aspect ratio') && hd.meta.menu.labels.includes('Megapixels'), true, 'the switches return with the rows');
-    assert.equal(hd.meta.menu.items.find((item) => item.title === 'Aspect ratio').checked, true);
+    assert.deepEqual(hd.meta.labels.slice(hd.meta.labels.indexOf('Resolution'), hd.meta.labels.indexOf('Resolution') + 4), ['Resolution', 'Orientation', 'Aspect ratio', 'Megapixels'], 'the derived rows sit right under Resolution again');
+    assert.equal(hd.meta.menu.labels.includes('Orientation') && hd.meta.menu.labels.includes('Aspect ratio') && hd.meta.menu.labels.includes('Megapixels'), true, 'the switches return with the rows');
+    assert.equal(hd.meta.menu.items.find((item) => item.title === 'Orientation').checked, true);
+
+    // Tall and square pictures get their own Orientation while the numbers
+    // keep coming from Resolution.
+    const swapTo = async (markup, value) => {
+      await swapResolution(markup);
+      await page.waitForFunction((want) => {
+        const row = document.querySelector('tr[data-mtm-meta-derived="orientation"]');
+        return !!(row && row.textContent.includes(want));
+      }, value, { timeout: 5000 });
+      return readDetail(page);
+    };
+    const portrait = await swapTo('<tr><th>Resolution</th><td>800 &times; 1200</td></tr>', 'Portrait');
+    assert.equal(portrait.meta.derived['Orientation'], 'Portrait', 'a tall picture is Portrait');
+    assert.equal(portrait.meta.derived['Aspect ratio'], '0.67 : 1');
+    assert.equal(portrait.meta.derived['Megapixels'], '0.96 MP');
+    const square = await swapTo('<tr><th>Resolution</th><td>500 &times; 500</td></tr>', 'Square');
+    assert.equal(square.meta.derived['Orientation'], 'Square', 'an equal-sided picture is Square');
+    assert.equal(square.meta.derived['Aspect ratio'], '1.00 : 1');
+    assert.equal(square.meta.derived['Megapixels'], '0.25 MP');
+
+    // File URL follows Image ID and goes away when Image ID is no longer a
+    // plain number or disappears.
+    const swapImageId = (html) => page.evaluate((markup) => {
+      const tbody = document.querySelector('.detail-meta-content > table.meta-table tbody');
+      const current = Array.from(tbody.querySelectorAll('tr')).find((tr) => tr.querySelector(':scope > th') && tr.querySelector(':scope > th').textContent.trim() === 'Image ID');
+      if (!current) { if (markup !== null) tbody.insertAdjacentHTML('afterbegin', markup); return; }
+      if (markup === null) { current.remove(); return; }
+      current.outerHTML = markup;
+    }, html);
+    await swapImageId('<tr><th>Image ID</th><td>42</td></tr>');
+    await page.waitForFunction((want) => {
+      const row = document.querySelector('tr[data-mtm-meta-derived="file-url"]');
+      const link = row ? row.querySelector('a') : null;
+      return !!(link && link.getAttribute('href') === want);
+    }, fixture.url + 'images/42/file', { timeout: 5000 });
+    const renumbered = await readDetail(page);
+    assert.equal(renumbered.meta.derived['File URL'], fixture.url + 'images/42/file', 'File URL follows the Image ID');
+    assert.equal(renumbered.meta.derivedLinks['File URL'].href, fixture.url + 'images/42/file', 'the link target follows too');
+    assert.equal(renumbered.meta.labels[0], 'Image ID', 'File URL stays directly under Image ID');
+    assert.equal(renumbered.meta.labels[1], 'File URL');
+    await swapImageId('<tr><th>Image ID</th><td>not-a-number</td></tr>');
+    await page.waitForFunction(() => !document.querySelector('tr[data-mtm-meta-derived="file-url"]'), null, { timeout: 5000 });
+    const oddId = await readDetail(page);
+    assert.equal(oddId.meta.labels.includes('File URL'), false, 'a non-numeric Image ID gets no File URL');
+    assert.equal(oddId.meta.menu.labels.includes('File URL'), false, 'its switch goes too');
+    await swapImageId(null);
+    await page.waitForFunction(() => !Array.from(document.querySelectorAll('.meta-table th')).some((th) => th.textContent.trim() === 'Image ID'), null, { timeout: 5000 });
+    const noId = await readDetail(page);
+    assert.equal(noId.meta.labels.includes('File URL'), false, 'File URL goes away with Image ID');
+    assert.equal(noId.meta.derived['File name'], 'pic.png', 'the other derived rows stay');
+    assert.equal(noId.meta.derived['Orientation'], 'Square');
   });
 
   await t.test('keeps the right-column stack inside a phone viewport', async () => {

@@ -21,8 +21,9 @@
  *
  * The same pass adds a Folder row under Path in the Metadata card. It links
  * to Monbooru's own folder search, using the relative folder path that the
- * rename / move dialog already carries. It also adds three derived rows:
- * File name (from Path), Aspect ratio and Megapixels (from Resolution).
+ * rename / move dialog already carries. It also adds derived rows: File URL
+ * (from Image ID, linking to the original file), File name (from Path),
+ * Orientation, Aspect ratio and Megapixels (from Resolution).
  *
  * A small gear on the Metadata card opens a panel with one switch per
  * metadata row (including the added rows and plugin-provided rows). Every
@@ -345,6 +346,11 @@
     return (width / height).toFixed(2) + ' : 1';
   }
 
+  function formatOrientation(width, height) {
+    if (width === height) return 'Square';
+    return width > height ? 'Landscape' : 'Portrait';
+  }
+
   function formatMegapixels(width, height) {
     var mp = (width * height) / 1000000;
     if (mp >= 100) return mp.toFixed(1) + ' MP';
@@ -379,14 +385,46 @@
     return row;
   }
 
+  // A derived row whose value is a link (File URL). Same placement rules as
+  // ensureDerivedRow; only the link is updated when nothing changed.
+  function ensureDerivedLinkRow(content, kind, label, anchor, href) {
+    var row = content.querySelector('tr[' + META_DERIVED_ATTR + '="' + kind + '"]');
+    if (!row) row = derivedRow(kind, label);
+    if (anchor.nextElementSibling !== row) anchor.parentNode.insertBefore(row, anchor.nextSibling);
+    var td = directChild(row, 'td');
+    if (td) {
+      var link = td.querySelector('a');
+      if (!link) {
+        link = document.createElement('a');
+        td.textContent = '';
+        td.appendChild(link);
+      }
+      link.className = 'mtm-meta-derived-link';
+      if (link.getAttribute('href') !== href) link.setAttribute('href', href);
+      if (link.getAttribute('target') !== '_blank') link.setAttribute('target', '_blank');
+      if (link.getAttribute('rel') !== 'noopener noreferrer') link.setAttribute('rel', 'noopener noreferrer');
+      if (link.textContent !== href) link.textContent = href;
+    }
+    return row;
+  }
+
   function removeDerivedRow(content, kind) {
     var row = content.querySelector('tr[' + META_DERIVED_ATTR + '="' + kind + '"]');
     if (row && row.parentNode) row.parentNode.removeChild(row);
   }
 
-  // File name (from Path), Aspect ratio and Megapixels (from Resolution).
-  // Each follows its source row and disappears if the source row does.
+  // File URL (from Image ID), File name (from Path), Orientation, Aspect
+  // ratio and Megapixels (from Resolution). Each follows its source row and
+  // disappears if the source row does.
   function addDerivedMetaRows(content) {
+    var idRow = metaRowByLabel(content, 'Image ID');
+    var imageId = idRow ? metaRowValue(idRow) : '';
+    if (/^[0-9]+$/.test(imageId)) {
+      ensureDerivedLinkRow(content, 'file-url', 'File URL', idRow, window.location.origin + '/images/' + imageId + '/file');
+    } else {
+      removeDerivedRow(content, 'file-url');
+    }
+
     var pathRow = metaRowByLabel(content, 'Path');
     if (pathRow) {
       var path = metaRowValue(pathRow);
@@ -413,9 +451,11 @@
     var width = match ? parseInt(match[1], 10) : 0;
     var height = match ? parseInt(match[2], 10) : 0;
     if (width > 0 && height > 0) {
-      var aspectRow = ensureDerivedRow(content, 'aspect-ratio', 'Aspect ratio', resRow, formatAspectRatio(width, height));
+      var orientationRow = ensureDerivedRow(content, 'orientation', 'Orientation', resRow, formatOrientation(width, height));
+      var aspectRow = ensureDerivedRow(content, 'aspect-ratio', 'Aspect ratio', orientationRow, formatAspectRatio(width, height));
       ensureDerivedRow(content, 'megapixels', 'Megapixels', aspectRow, formatMegapixels(width, height));
     } else {
+      removeDerivedRow(content, 'orientation');
       removeDerivedRow(content, 'aspect-ratio');
       removeDerivedRow(content, 'megapixels');
     }

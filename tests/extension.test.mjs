@@ -1017,14 +1017,19 @@ test('unpacked add-on lays out an image detail page and adds the Folder link', {
       const menu = document.querySelector('.mtm-meta-panel');
       return !!(menu && !menu.hidden);
     }, null, { timeout: 10000 });
-    const metaFields = await page.evaluate(() => ({
-      labels: Array.from(document.querySelectorAll('.mtm-meta-panel .mtm-meta-title')).map((el) => el.textContent),
-      checked: Array.from(document.querySelectorAll('.mtm-meta-panel input[data-mtm-meta-field]')).map((el) => el.checked),
-      derived: Array.from(document.querySelectorAll('.mtm-meta-derived-value')).map((el) => el.textContent.trim())
-    }));
-    assert.deepEqual(metaFields.labels, ['Image ID', 'Path', 'Folder', 'File name'], 'the gear panel lists every metadata row plus the derived File name');
-    assert.deepEqual(metaFields.checked, [true, true, true, true], 'every field is shown by default');
-    assert.deepEqual(metaFields.derived, ['pic.png'], 'File name comes from Path when there is no Resolution row');
+    const metaFields = await page.evaluate(() => {
+      const link = document.querySelector('tr[data-mtm-meta-derived="file-url"] a');
+      return {
+        labels: Array.from(document.querySelectorAll('.mtm-meta-panel .mtm-meta-title')).map((el) => el.textContent),
+        checked: Array.from(document.querySelectorAll('.mtm-meta-panel input[data-mtm-meta-field]')).map((el) => el.checked),
+        derived: Array.from(document.querySelectorAll('.mtm-meta-derived-value')).map((el) => el.textContent.trim()),
+        fileUrl: link ? link.getAttribute('href') : null
+      };
+    });
+    assert.deepEqual(metaFields.labels, ['Image ID', 'File URL', 'Path', 'Folder', 'File name'], 'the gear panel lists every metadata row plus the derived rows');
+    assert.deepEqual(metaFields.checked, [true, true, true, true, true], 'every field is shown by default');
+    assert.deepEqual(metaFields.derived, [fixture.url + 'images/1/file', 'pic.png'], 'File URL comes from Image ID and File name from Path when there is no Resolution row');
+    assert.equal(metaFields.fileUrl, fixture.url + 'images/1/file', 'File URL links to the original file');
     await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-name"]');
     await page.waitForFunction(() => {
       const row = document.querySelector('tr[data-mtm-meta-derived="file-name"]');
