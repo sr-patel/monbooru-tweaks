@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monbooru Tweaks</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="card">
+    <header class="head">
+      <svg class="mark" viewBox="1 1 22 22" aria-hidden="true">
+        <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/>
+      </svg>
+      <h1>Monbooru Tweaks</h1>
+    </header>
+
+    <section class="group" role="group" aria-labelledby="groupGallery">
+      <h2 class="group-title" id="groupGallery">Gallery</h2>
+      <label class="toggle-row" for="enabled">
+        <span class="toggle-title">Masonry view</span>
+        <input id="enabled" type="checkbox" role="switch">
+      </label>
+      <label class="toggle-row" for="autoplay">
+        <span class="toggle-title">Autoplay GIFs and videos</span>
+        <input id="autoplay" type="checkbox" role="switch">
+      </label>
+      <label class="toggle-row" for="sortEnabled">
+        <span class="toggle-title">Default sort</span>
+        <input id="sortEnabled" type="checkbox" role="switch">
+      </label>
+      <div class="fields" id="sortFields">
+        <label class="field" for="sort">
+          <span class="field-label">Sort by</span>
+          <select id="sort">
+            <option value="newest">Date added</option>
+            <option value="filesize">File size</option>
+            <option value="order">Collection order</option>
+          </select>
+        </label>
+        <label class="field" for="order">
+          <span class="field-label">Direction</span>
+          <select id="order">
+            <option value="desc">&#8595; Descending</option>
+            <option value="asc">&#8593; Ascending</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section class="group" role="group" aria-labelledby="groupImage">
+      <h2 class="group-title" id="groupImage">Image page</h2>
+      <label class="toggle-row" for="detailMoveTags">
+        <span class="toggle-title">Move tags and annotations</span>
+        <input id="detailMoveTags" type="checkbox" role="switch">
+      </label>
+      <div class="size-row">
+        <label class="size-label" for="detailMargin">Picture margin</label>
+        <input class="size-range" id="detailMargin" type="range" min="0" max="200" step="4" value="28" title="Space above and below the picture on image pages, in pixels.">
+        <output class="size-value" id="detailMarginValue" for="detailMargin">28px</output>
+      </div>
+      <label class="toggle-row" for="detailPreviews">
+        <span class="toggle-title">Prev / next previews</span>
+        <input id="detailPreviews" type="checkbox" role="switch">
+      </label>
+      <div class="size-row">
+        <label class="size-label" for="previewSize">Preview size</label>
+        <input class="size-range" id="previewSize" type="range" min="64" max="240" step="8" value="120" title="Size of the previous and next previews, in pixels.">
+        <output class="size-value" id="previewSizeValue" for="previewSize">120px</output>
+      </div>
+    </section>
+
+    <section class="group" role="group" aria-labelledby="groupViewer">
+      <h2 class="group-title" id="groupViewer">Viewer</h2>
+      <div class="size-row">
+        <label class="size-label" for="prefetchCount">Prefetch</label>
+        <input class="size-range" id="prefetchCount" type="range" min="0" max="10" step="1" value="2" title="How many upcoming images to preload ahead of the one on screen. 0 turns it off.">
+        <output class="size-value size-value-wide" id="prefetchCountValue" for="prefetchCount">2 images</output>
+      </div>
+    </section>
+  </main>
+  <script src="sort-pref.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

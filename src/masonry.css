@@ -1,0 +1,379 @@
+/*
+ * Monbooru Tweaks - injected styles.
+ * Selectors are deliberately narrow: only a .thumb-grid carrying our class,
+ * the XL width override and the injected controls change.
+ */
+
+.thumb-grid.monbooru-masonry-grid {
+  display: block !important;
+  position: relative;
+}
+
+.thumb-grid.monbooru-masonry-grid > .thumb-card,
+.thumb-grid.monbooru-masonry-grid > .thumb-cluster-header,
+.thumb-grid.monbooru-masonry-grid > .no-results {
+  position: absolute !important;
+  margin: 0 !important;
+}
+
+/* The thumbnail files already keep the source aspect ratio. Let the image
+   drive the card's height and never crop it. The content script also pins
+   the loaded ratio inline so animated hover previews cannot resize a card. */
+.thumb-grid.monbooru-masonry-grid .thumb-img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: auto;
+  object-fit: contain;
+}
+
+.thumb-grid.monbooru-masonry-grid .thumb-card {
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* Extra-large thumbnails, added beside Monbooru's native S / M / L choices.
+   The !important wins over .thumb-lg or .thumb-sm if the server still
+   renders the last native choice while XL is the saved preference. */
+.thumb-grid.mtm-thumb-xl {
+  --thumb-max: 360px !important;
+}
+
+/* The date / cluster bars that can appear in the inbox span the full grid. */
+.thumb-grid.monbooru-masonry-grid > .thumb-cluster-header {
+  box-sizing: border-box;
+}
+
+/* Grid / Masonry switch beside Per page and Thumbs. The buttons reuse the
+   native .pref-ramp styling from main.css. */
+.mtm-view-pref {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mtm-view-label {
+  white-space: nowrap;
+}
+
+/* The gallery's top pager is moved beside the Tweaks gear in the status row
+   so it no longer takes a row above the grid. A short rule separates it from
+   the gear, and the compact sizing matches Select mode and the gear. */
+.gallery-status-row > .mtm-gallery-pager {
+  position: relative;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding-left: 12px;
+  display: flex;
+}
+
+.gallery-status-row > .mtm-gallery-pager::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 1px;
+  height: 16px;
+  transform: translateY(-50%);
+  background: var(--border, #3a373d);
+}
+
+.gallery-status-row > .mtm-gallery-pager > .pagination {
+  margin: 0;
+  gap: 4px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.gallery-status-row > .mtm-gallery-pager .pagination a,
+.gallery-status-row > .mtm-gallery-pager .pagination button {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Tweaks settings: a quiet gear beside Select mode that opens a small
+   non-modal popover with the same switches as the toolbar popup. */
+.mtm-settings {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* On an image page the gear sits at the right end of the detail toolbar:
+   the right-hand group shrinks to its content and packs against the right
+   edge, so the gear is the last control and its panel (which opens to the
+   left) stays inside the viewport even on a phone. */
+.detail-topbar-right:has(> .mtm-settings) {
+  width: auto;
+  justify-content: flex-end;
+}
+
+.mtm-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  color: var(--fg-dim, #a7a09a);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.mtm-settings-btn:hover,
+.mtm-settings.is-open .mtm-settings-btn {
+  color: var(--fg, #f0ece6);
+  background: var(--bg-surface, #1d1c1f);
+  border-color: var(--border, #3a373d);
+}
+
+.mtm-settings-btn:focus-visible {
+  outline: 2px solid var(--accent, #d26376);
+  outline-offset: 2px;
+}
+
+.mtm-settings-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: 248px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 12px 4px;
+  color: var(--fg, #f0ece6);
+  background: var(--bg-surface, #1d1c1f);
+  border: 1px solid var(--border, #3a373d);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 35%);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  /* The panel grows with every setting; on short windows its height is
+     capped by the script and the rest scrolls inside the panel. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.mtm-settings-panel[hidden] {
+  display: none !important;
+}
+
+.mtm-settings-group {
+  padding: 7px 0 3px;
+}
+
+.mtm-settings-group + .mtm-settings-group {
+  border-top: 1px solid var(--border, #3a373d);
+}
+
+.mtm-settings-group-title {
+  margin: 0 0 1px;
+  color: var(--fg-dim, #a7a09a);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.mtm-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.mtm-setting-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mtm-setting-title {
+  color: var(--fg, #f0ece6);
+  font-weight: 650;
+}
+
+.mtm-setting-row input[role="switch"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 19px;
+  margin: 0;
+  background: var(--bg-input, #2b282e);
+  border: 1px solid var(--border, #45414a);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.mtm-setting-row input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  transition: transform 120ms ease;
+}
+
+.mtm-setting-row input[role="switch"]:checked {
+  background: var(--accent, #d26376);
+  border-color: var(--accent, #d26376);
+}
+
+.mtm-setting-row input[role="switch"]:checked::after {
+  transform: translateX(15px);
+}
+
+.mtm-setting-row input[role="switch"]:focus-visible {
+  outline: 2px solid var(--accent, #d26376);
+  outline-offset: 2px;
+}
+
+/* Default sort options: two compact selects under the switch, styled like the
+   native selects but sized for the narrow panel. */
+.mtm-sort-options {
+  margin: 0;
+  padding: 0 0 3px;
+  display: grid;
+  gap: 6px;
+}
+
+.mtm-sort-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+}
+
+.mtm-sort-label {
+  color: var(--fg-dim, #a7a09a);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.mtm-sort-select {
+  flex: 1;
+  min-width: 0;
+  max-width: 156px;
+  padding: 3px 6px;
+  color: var(--fg, #f0ece6);
+  background: var(--bg-input, #2b282e);
+  border: 1px solid var(--border, #45414a);
+  border-radius: 3px;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.mtm-sort-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mtm-sort-select:focus-visible {
+  outline: 2px solid var(--accent, #d26376);
+  outline-offset: 2px;
+}
+
+/* Range sliders (Picture margin, Preview size, Prefetch) inside a group. */
+.mtm-size-field {
+  margin: 0;
+  padding: 6px 0 3px;
+}
+
+.mtm-size-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.mtm-size-title {
+  color: var(--fg, #f0ece6);
+  font-weight: 650;
+}
+
+.mtm-size-value {
+  color: var(--accent, #d26376);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.mtm-size-range {
+  display: block;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent, #d26376);
+  cursor: pointer;
+}
+
+.mtm-size-range:focus-visible {
+  outline: 2px solid var(--accent, #d26376);
+  outline-offset: 2px;
+}
+
+
+@media (pointer: coarse) {
+  .mtm-settings-btn {
+    width: 30px;
+    height: 28px;
+  }
+
+  .gallery-status-row > .mtm-gallery-pager .pagination a,
+  .gallery-status-row > .mtm-gallery-pager .pagination button {
+    height: 28px;
+    padding: 0 7px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mtm-setting-row input[role="switch"],
+  .mtm-setting-row input[role="switch"]::after {
+    transition: none;
+  }
+}
+
+@media (max-width: 600px) {
+  /* Native .view-pref is display:contents on narrow screens; keep the same
+     label + ramp placement for the added pair. */
+  .view-prefs > .mtm-view-pref {
+    display: contents;
+  }
+
+  /* On a phone the row wraps: count, Select mode and gear first, then the
+     View / Per page / Thumbs prefs, then the pager right-aligned on its own
+     line. It is no longer beside the gear there, so its divider is hidden. */
+  .gallery-status-row > .mtm-gallery-pager {
+    order: 2;
+    max-width: 100%;
+    margin-left: auto;
+    padding-left: 0;
+  }
+
+  .gallery-status-row > .mtm-gallery-pager::before {
+    display: none;
+  }
+}
