@@ -54,28 +54,34 @@
         <span class="toggle-title">Move tags and annotations</span>
         <input id="detailMoveTags" type="checkbox" role="switch">
       </label>
-      <div class="size-row">
-        <label class="size-label" for="detailMargin">Picture margin</label>
+      <div class="size-field">
+        <div class="size-head">
+          <label class="size-title" for="detailMargin">Picture margin</label>
+          <output class="size-value" id="detailMarginValue" for="detailMargin">28px</output>
+        </div>
         <input class="size-range" id="detailMargin" type="range" min="0" max="200" step="4" value="28" title="Space above and below the picture on image pages, in pixels.">
-        <output class="size-value" id="detailMarginValue" for="detailMargin">28px</output>
       </div>
       <label class="toggle-row" for="detailPreviews">
         <span class="toggle-title">Prev / next previews</span>
         <input id="detailPreviews" type="checkbox" role="switch">
       </label>
-      <div class="size-row">
-        <label class="size-label" for="previewSize">Preview size</label>
+      <div class="size-field">
+        <div class="size-head">
+          <label class="size-title" for="previewSize">Preview size</label>
+          <output class="size-value" id="previewSizeValue" for="previewSize">120px</output>
+        </div>
         <input class="size-range" id="previewSize" type="range" min="64" max="240" step="8" value="120" title="Size of the previous and next previews, in pixels.">
-        <output class="size-value" id="previewSizeValue" for="previewSize">120px</output>
       </div>
     </section>
 
     <section class="group" role="group" aria-labelledby="groupViewer">
       <h2 class="group-title" id="groupViewer">Viewer</h2>
-      <div class="size-row">
-        <label class="size-label" for="prefetchCount">Prefetch</label>
+      <div class="size-field">
+        <div class="size-head">
+          <label class="size-title" for="prefetchCount">Prefetch</label>
+          <output class="size-value" id="prefetchCountValue" for="prefetchCount">2 images</output>
+        </div>
         <input class="size-range" id="prefetchCount" type="range" min="0" max="10" step="1" value="2" title="How many upcoming images to preload ahead of the one on screen. 0 turns it off.">
-        <output class="size-value size-value-wide" id="prefetchCountValue" for="prefetchCount">2 images</output>
       </div>
     </section>
   </main>

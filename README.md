@@ -2,6 +2,8 @@
 
 Optional tweaks for Monbooru galleries, behind one small settings menu.
 
+---
+
 ## Features
 
 ### Masonry view
@@ -10,11 +12,13 @@ Places cards in the shortest column and keeps each image's original aspect ratio
 
 ![Masonry view on the demo gallery](docs/screenshots/gallery-masonry.webp)
 
+---
+
 ### Autoplay GIFs and videos
 
-On by default. GIF and video cards play Monbooru's short silent hover clip while they are on or near the screen, and return to their still when scrolled away. The demo gallery has only still images, so this is the switch:
+On by default. GIF and video cards play Monbooru's short silent hover clip while they are on or near the screen, and return to their still when scrolled away.
 
-<img src="docs/screenshots/settings-gallery-group.png" width="360" alt="Gallery settings with the Autoplay GIFs and videos switch on">
+---
 
 ### XL thumbnails
 
@@ -22,11 +26,15 @@ Adds an **XL** button to Monbooru's Thumbs ramp for 360px columns. Works in Grid
 
 ![XL thumbnails on the demo gallery](docs/screenshots/xl-thumbnails.webp)
 
+---
+
 ### Default sort
 
 Keeps a chosen sort — Date added, File size or Collection order, ascending or descending — across folders, tags and searches instead of falling back to Date added. With the built-in fallback (Date added, descending) nothing changes.
 
 ![Demo gallery sorted by File size](docs/screenshots/default-sort.webp)
+
+---
 
 ### Page count
 
@@ -34,11 +42,15 @@ Moves the top pager into the gallery status row, right after the Tweaks gear (XL
 
 ![Status row with the moved pager on the demo](docs/screenshots/status-row-xl.png)
 
+---
+
 ### Image page
 
 Moves tags, annotations and the other controls below the picture into the right column, adds a clickable **Folder** row under **Path** in Metadata, and lets the picture grow into the freed space. **Picture margin** sets the equal space above and below the picture.
 
 ![Image page on the demo](docs/screenshots/image-page.webp)
+
+---
 
 ### Prev / next previews
 
@@ -46,9 +58,13 @@ Shows clickable previous and next thumbnails over the top corners of the picture
 
 ![Full-screen viewer with previous and next previews](docs/screenshots/viewer-previews.webp)
 
+---
+
 ### Prefetch
 
 Preloads upcoming images of the current search in the background so stepping forward in the viewer is instant. Choose 0–10 images; the default is 2, and 0 turns it off.
+
+---
 
 ### Settings
 
@@ -57,6 +73,8 @@ The same grouped settings live in the toolbar popup and in a gear menu on galler
 | Toolbar popup | In-page gear |
 |---|---|
 | <img src="docs/screenshots/popup-dark.png" width="300" alt="Monbooru Tweaks toolbar popup"> | <img src="docs/screenshots/settings-panel.png" width="300" alt="In-page Monbooru Tweaks gear panel"> |
+
+---
 
 ## Install
 
@@ -68,9 +86,13 @@ For Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporar
 
 No changes are needed on the Monbooru server.
 
+---
+
 ## Privacy
 
 The add-on uses only the `storage` permission to sync preferences. It collects no data, contacts no third party, and only talks to the Monbooru server that served the page.
+
+---
 
 ## Development
 
@@ -80,6 +102,8 @@ npm test
 ```
 
 The tests use `playwright-core` with an installed Chrome or Edge; set `CHROME_PATH` if it is not found automatically. The unpacked-extension tests also need a Chrome for Testing or Chromium binary via `EXTENSION_CHROME_PATH`.
+
+---
 
 ## License
 
