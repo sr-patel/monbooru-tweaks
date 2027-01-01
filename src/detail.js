@@ -26,11 +26,14 @@
  * Orientation, Aspect ratio and Megapixels (from Resolution).
  *
  * A small gear on the Metadata card opens a panel with one switch per
- * metadata row (including the added rows and plugin-provided rows). Every
- * field is shown by default; the fields the user switches off are kept in
- * the detailHiddenMeta list (empty by default, shared through
- * chrome.storage.sync with a page localStorage fallback) and hidden rows
- * stay in the card so the switch can bring them back.
+ * metadata row (including the added rows and plugin-provided rows), with a
+ * divider between Monbooru's own rows (on by default) and Tweaks' added
+ * rows (off by default). A reorder button beside the gear switches the same
+ * panel to a list where every field can be dragged or nudged up and down;
+ * the order is applied to the card. Both choices live in detailMetaPrefs
+ * ({ hidden, order }, shared through chrome.storage.sync with a page
+ * localStorage fallback), and hidden rows stay in the card so the switch
+ * can bring them back.
  *
  * With "Prev / next previews" on (detailPreviews, on by default) a preview
  * of the previous and next image sits in the top corners laid over the
@@ -49,16 +52,39 @@
   var MORE_ATTR = 'data-monbooru-tweaks-detail';
   var FOLDER_ROW_CLASS = 'mtm-detail-folder-row';
   var FOLDER_LINK_CLASS = 'mtm-detail-folder-link';
-  // Customisable Metadata card: the fields the user switched off. Empty by
-  // default, so every existing field (and every added or plugin row) shows.
+  // Customisable Metadata card: which fields are switched off and the order
+  // they sit in, shared through detailMetaPrefs. Tweaks' own rows (Folder,
+  // File URL, File name, Orientation, Aspect ratio and Megapixels) start
+  // hidden so the card matches stock Monbooru until extras are turned on;
+  // every stock Monbooru row starts on.
+  var META_PREFS_KEY = 'detailMetaPrefs';
+  var META_PREFS_FALLBACK_KEY = 'monbooru-tweaks.detail-meta-prefs';
+  // Older releases stored only the hidden list under this key; read it once
+  // to carry those choices over.
   var HIDDEN_META_KEY = 'detailHiddenMeta';
   var HIDDEN_META_FALLBACK_KEY = 'monbooru-tweaks.detail-hidden-meta';
+  var DEFAULT_HIDDEN_META = ['aspect-ratio', 'file-name', 'file-url', 'folder', 'megapixels', 'orientation'];
   var META_HIDDEN_CLASS = 'mtm-meta-hidden';
   var META_ROW_KEY_ATTR = 'data-mtm-meta-key';
   var META_ROW_FIELD_ATTR = 'data-mtm-meta-field';
+  var META_ROW_MOVE_ATTR = 'data-mtm-meta-move';
   var META_DERIVED_ATTR = 'data-mtm-meta-derived';
+  var META_MODE_ATTR = 'data-mtm-meta-mode';
   var META_GEAR_CLASS = 'mtm-meta-gear';
+  var META_REORDER_CLASS = 'mtm-meta-reorder';
   var META_PANEL_CLASS = 'mtm-meta-panel';
+  var META_MODE_FIELDS = 'fields';
+  var META_MODE_ORDER = 'order';
+  // When a custom order is active every row is shown in one table body, so
+  // the second table's rows join the first: the emptied table and the
+  // separator between them are hidden while the order is in force.
+  var META_ORDERED_CLASS = 'mtm-meta-ordered';
+  var META_MERGED_CLASS = 'mtm-meta-merged';
+  var META_TABLE_EMPTY_CLASS = 'mtm-meta-table-empty';
+  // Up and down chevrons for the reorder button beside the gear.
+  var META_REORDER_PATHS = ['M7 9l5-5 5 5', 'M7 15l5 5 5-5'];
+  // Six-dot grip drawn at the start of each row in the reorder list.
+  var META_GRIP_DOTS = [[9, 6], [15, 6], [9, 12], [15, 12], [9, 18], [15, 18]];
   // Same cog as the Tweaks gear in masonry.js.
   var META_GEAR_PATH = 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z';
   // Marks the detail body once the controls have moved out of the main
@@ -131,7 +157,10 @@
   // one image forward only requests the one that entered the window.
   var prefetchImages = {};
   var prefetchKey = '';
-  var detailHiddenMeta = [];
+  var detailHiddenMeta = DEFAULT_HIDDEN_META.slice();
+  var detailMetaOrder = [];
+  // Where each metadata row sat before a custom order moved it: row -> { parent, index }.
+  var metaOrderHomes = new Map();
   var metaMenuSeq = 0;
 
   function directChild(parent, selector) {
@@ -260,8 +289,13 @@
       row.appendChild(th);
       row.appendChild(td);
     }
-    // Keep the Folder row directly below Path.
-    if (pathRow.nextElementSibling !== row) pathRow.parentNode.insertBefore(row, pathRow.nextSibling);
+    // Keep the Folder row directly below Path, unless the user gave the
+    // fields their own order (then the reorder pass places it).
+    if (!detailMetaOrder.length) {
+      if (pathRow.nextElementSibling !== row) pathRow.parentNode.insertBefore(row, pathRow.nextSibling);
+    } else if (!row.parentNode) {
+      pathRow.parentNode.insertBefore(row, pathRow.nextSibling);
+    }
 
     var label = folder || '/';
     var href = folderHref(folder);
@@ -342,6 +376,13 @@
     return fields;
   }
 
+  // Rows added by Tweaks rather than Monbooru: the derived rows and the
+  // Folder row. They sit below the divider in the switch panel and start
+  // switched off.
+  function isTweakMetaRow(row) {
+    return !!(row && (row.hasAttribute(META_DERIVED_ATTR) || row.classList.contains(FOLDER_ROW_CLASS)));
+  }
+
   function formatAspectRatio(width, height) {
     return (width / height).toFixed(2) + ' : 1';
   }
@@ -376,10 +417,10 @@
   function ensureDerivedRow(content, kind, label, anchor, value) {
     var row = content.querySelector('tr[' + META_DERIVED_ATTR + '="' + kind + '"]');
     if (!row) row = derivedRow(kind, label);
-    if (anchor.nextElementSibling !== row) {
-      if (!row.parentNode) anchor.parentNode.insertBefore(row, anchor.nextSibling);
-      else anchor.parentNode.insertBefore(row, anchor.nextSibling);
-    }
+    // A custom order owns the row positions, so only attach a brand new row
+    // under its source here; otherwise follow the source row.
+    if (!row.parentNode) anchor.parentNode.insertBefore(row, anchor.nextSibling);
+    else if (!detailMetaOrder.length && anchor.nextElementSibling !== row) anchor.parentNode.insertBefore(row, anchor.nextSibling);
     var td = directChild(row, 'td');
     if (td && td.textContent !== value) td.textContent = value;
     return row;
@@ -390,7 +431,8 @@
   function ensureDerivedLinkRow(content, kind, label, anchor, href) {
     var row = content.querySelector('tr[' + META_DERIVED_ATTR + '="' + kind + '"]');
     if (!row) row = derivedRow(kind, label);
-    if (anchor.nextElementSibling !== row) anchor.parentNode.insertBefore(row, anchor.nextSibling);
+    if (!row.parentNode) anchor.parentNode.insertBefore(row, anchor.nextSibling);
+    else if (!detailMetaOrder.length && anchor.nextElementSibling !== row) anchor.parentNode.insertBefore(row, anchor.nextSibling);
     var td = directChild(row, 'td');
     if (td) {
       var link = td.querySelector('a');
@@ -461,7 +503,7 @@
     }
   }
 
-  // ---- Show / hide fields ----------------------------------------------
+  // ---- Show / hide fields and field order --------------------------------
 
   function normalizeHiddenMeta(value) {
     var list = value;
@@ -486,15 +528,30 @@
     return out;
   }
 
-  function readHiddenMetaFallback() {
-    try {
-      return normalizeHiddenMeta(window.localStorage.getItem(HIDDEN_META_FALLBACK_KEY));
-    } catch (e) {
-      return [];
+  // The order list keeps the order the user gave the fields.
+  function normalizeMetaOrder(value) {
+    var list = value;
+    if (typeof list === 'string') {
+      try {
+        list = JSON.parse(list);
+      } catch (e) {
+        list = list.split(',');
+      }
     }
+    if (!Array.isArray(list)) return [];
+    var seen = {};
+    var out = [];
+    for (var i = 0; i < list.length && out.length < 64; i++) {
+      if (list[i] === null || typeof list[i] === 'undefined') continue;
+      var key = String(list[i]).trim();
+      if (!key || key.length > 80 || seen[key]) continue;
+      seen[key] = true;
+      out.push(key);
+    }
+    return out;
   }
 
-  function sameHiddenMeta(a, b) {
+  function sameList(a, b) {
     if (a.length !== b.length) return false;
     for (var i = 0; i < a.length; i++) {
       if (a[i] !== b[i]) return false;
@@ -502,35 +559,74 @@
     return true;
   }
 
-  function writeHiddenMetaFallback(value) {
+  function defaultMetaPrefs() {
+    return { hidden: DEFAULT_HIDDEN_META.slice(), order: [] };
+  }
+
+  // A hidden list saved by an older release only knows the rows that existed
+  // then; Tweaks' newer rows keep their default and stay hidden too.
+  function mergeDefaultHidden(hidden) {
+    return normalizeHiddenMeta(hidden.concat(DEFAULT_HIDDEN_META));
+  }
+
+  // Accepts the stored prefs object (or its JSON string); null when it is
+  // not a usable prefs value.
+  function parseMetaPrefs(value) {
+    if (typeof value === 'string') {
+      try {
+        value = JSON.parse(value);
+      } catch (e) {
+        return null;
+      }
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    return { hidden: normalizeHiddenMeta(value.hidden), order: normalizeMetaOrder(value.order) };
+  }
+
+  function readMetaPrefsFallback() {
     try {
-      window.localStorage.setItem(HIDDEN_META_FALLBACK_KEY, JSON.stringify(value));
+      var raw = window.localStorage.getItem(META_PREFS_FALLBACK_KEY);
+      if (raw !== null) return parseMetaPrefs(raw);
+      var legacy = window.localStorage.getItem(HIDDEN_META_FALLBACK_KEY);
+      if (legacy !== null) return { hidden: mergeDefaultHidden(normalizeHiddenMeta(legacy)), order: [] };
+    } catch (e) {}
+    return null;
+  }
+
+  function sameMetaPrefs(a, b) {
+    return sameList(a.hidden, b.hidden) && sameList(a.order, b.order);
+  }
+
+  function writeMetaPrefsFallback(value) {
+    try {
+      window.localStorage.setItem(META_PREFS_FALLBACK_KEY, JSON.stringify(value));
     } catch (e) {}
   }
 
-  function persistHiddenMeta(value) {
-    writeHiddenMetaFallback(value);
+  function persistMetaPrefs() {
+    var value = { hidden: detailHiddenMeta, order: detailMetaOrder };
+    writeMetaPrefsFallback(value);
     var area = storageArea();
     if (!area) return;
     try {
       var payload = {};
-      payload[HIDDEN_META_KEY] = value;
+      payload[META_PREFS_KEY] = value;
       area.set(payload, function () {
         try { if (typeof chrome !== 'undefined' && chrome.runtime) void chrome.runtime.lastError; } catch (e) {}
       });
     } catch (e) {}
   }
 
-  function setHiddenMeta(value) {
-    var next = normalizeHiddenMeta(value);
-    if (sameHiddenMeta(next, detailHiddenMeta)) return;
-    detailHiddenMeta = next;
+  function setMetaPrefs(value) {
+    var next = parseMetaPrefs(value) || defaultMetaPrefs();
+    if (sameMetaPrefs(next, { hidden: detailHiddenMeta, order: detailMetaOrder })) return;
+    detailHiddenMeta = next.hidden;
+    detailMetaOrder = next.order;
     enhance();
   }
 
   // Switch one field on or off. Hidden fields are remembered in the shared
-  // list; showing a field removes its key again so the default stays "all
-  // fields shown".
+  // preferences; showing a field removes its key again.
   function setMetaFieldHidden(key, hidden, persist) {
     var index = detailHiddenMeta.indexOf(key);
     if (hidden && index < 0) {
@@ -542,7 +638,17 @@
     } else {
       return;
     }
-    if (persist) persistHiddenMeta(detailHiddenMeta);
+    if (persist) persistMetaPrefs();
+    enhance();
+  }
+
+  // Save the field order from the reorder list (an empty list restores
+  // Monbooru's own order).
+  function setMetaOrder(order, persist) {
+    var next = normalizeMetaOrder(order);
+    if (sameList(next, detailMetaOrder)) return;
+    detailMetaOrder = next;
+    if (persist) persistMetaPrefs();
     enhance();
   }
 
@@ -557,44 +663,218 @@
     }
   }
 
+  // ---- Field order on the card -------------------------------------------
+
+  // Keys listed in the saved order come first, in that order; any other
+  // field follows in its natural position.
+  function orderMetaFields(fields, order) {
+    if (!order || !order.length) return fields.slice();
+    var rank = {};
+    for (var i = 0; i < order.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(rank, order[i])) rank[order[i]] = i;
+    }
+    var tail = order.length;
+    var items = [];
+    for (var j = 0; j < fields.length; j++) {
+      var field = fields[j];
+      var listed = Object.prototype.hasOwnProperty.call(rank, field.key);
+      items.push({ field: field, rank: listed ? rank[field.key] : tail + j, index: j });
+    }
+    items.sort(function (a, b) { return a.rank - b.rank || a.index - b.index; });
+    var out = [];
+    for (var k = 0; k < items.length; k++) out.push(items[k].field);
+    return out;
+  }
+
+  function metaTbody(table) {
+    return table.tBodies && table.tBodies.length ? table.tBodies[0] : table;
+  }
+
+  // Remember where every row naturally sits before a custom order moves it,
+  // so clearing the order puts the card back the way Monbooru built it.
+  function rememberMetaHome(row, index) {
+    if (metaOrderHomes.has(row)) return;
+    var parent = row.parentNode;
+    if (!parent || parent.nodeType !== 1) return;
+    // Rows that turn up while an order is active go to the end of their home
+    // table body when the order is cleared; derived rows are placed under
+    // their anchor again on the next pass anyway.
+    metaOrderHomes.set(row, { parent: parent, index: typeof index === 'number' ? index : parent.children.length + 1000 });
+  }
+
+  function clearMetaOrderDom(content) {
+    metaOrderHomes.forEach(function (home, row) {
+      if (!row.isConnected) metaOrderHomes.delete(row);
+    });
+    var groups = new Map();
+    metaOrderHomes.forEach(function (home, row) {
+      var list = groups.get(home.parent);
+      if (!list) { list = []; groups.set(home.parent, list); }
+      list.push({ row: row, index: home.index });
+    });
+    groups.forEach(function (list, parent) {
+      list.sort(function (a, b) { return a.index - b.index; });
+      var needs = list.length !== parent.children.length;
+      if (!needs) {
+        for (var i = 0; i < list.length; i++) {
+          if (parent.children[i] !== list[i].row) { needs = true; break; }
+        }
+      }
+      if (!needs) return;
+      for (var j = 0; j < list.length; j++) parent.appendChild(list[j].row);
+    });
+    metaOrderHomes.clear();
+    var tables = metaTables(content);
+    for (var t = 0; t < tables.length; t++) tables[t].classList.remove(META_TABLE_EMPTY_CLASS);
+    content.classList.remove(META_ORDERED_CLASS);
+    content.classList.remove(META_MERGED_CLASS);
+  }
+
+  function applyMetaOrder(content) {
+    if (!detailMetaOrder.length) {
+      if (content.classList.contains(META_ORDERED_CLASS) || content.classList.contains(META_MERGED_CLASS) || metaOrderHomes.size) {
+        clearMetaOrderDom(content);
+      }
+      return;
+    }
+    var tables = metaTables(content);
+    if (!tables.length) return;
+    // Remember every row's home before the first move, including rows
+    // without a label, so restoring the natural order is exact.
+    for (var t = 0; t < tables.length; t++) {
+      var rows = tables[t].querySelectorAll('tr');
+      for (var r = 0; r < rows.length; r++) rememberMetaHome(rows[r], r);
+    }
+    var ordered = orderMetaFields(collectMetaFields(content), detailMetaOrder);
+    var desired = [];
+    for (var d = 0; d < ordered.length; d++) desired.push(ordered[d].row);
+    // Compare the labelled rows in reading order; only touch the DOM when a
+    // row is out of place (the document observer watches childList edits).
+    var current = metaRows(content);
+    var same = current.length === desired.length;
+    if (same) {
+      for (var c = 0; c < desired.length; c++) {
+        if (current[c] !== desired[c]) { same = false; break; }
+      }
+    }
+    if (!same) {
+      var target = metaTbody(tables[0]);
+      var frag = document.createDocumentFragment();
+      for (var m = 0; m < desired.length; m++) {
+        rememberMetaHome(desired[m]);
+        frag.appendChild(desired[m]);
+      }
+      target.appendChild(frag);
+    }
+    // Tables emptied by the merge and the separator between them are hidden
+    // while the order is in force.
+    var merged = true;
+    for (var u = 1; u < tables.length; u++) {
+      var empty = tables[u].querySelectorAll('tr').length === 0;
+      if (tables[u].classList.contains(META_TABLE_EMPTY_CLASS) !== empty) tables[u].classList.toggle(META_TABLE_EMPTY_CLASS, empty);
+      if (!empty) merged = false;
+    }
+    if (!content.classList.contains(META_ORDERED_CLASS)) content.classList.add(META_ORDERED_CLASS);
+    if (content.classList.contains(META_MERGED_CLASS) !== merged) content.classList.toggle(META_MERGED_CLASS, merged);
+  }
+
+  function makeMetaIconButton(className, label) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-haspopup', 'true');
+    button.setAttribute('aria-expanded', 'false');
+    button.title = label;
+    return button;
+  }
+
+  // Two small buttons in the card summary: the gear opens the field
+  // switches, the reorder button beside it opens the reorder list. The gear
+  // is added last so it stays the last child of the summary.
   function ensureMetaGear(panel) {
     var summary = directChild(panel, 'summary');
     if (!summary) return null;
-    var gear = directChild(summary, '.' + META_GEAR_CLASS);
-    if (gear) return gear;
-    gear = document.createElement('button');
-    gear.type = 'button';
-    gear.className = META_GEAR_CLASS;
-    gear.setAttribute('aria-label', 'Choose metadata fields');
-    gear.setAttribute('aria-haspopup', 'true');
-    gear.setAttribute('aria-expanded', 'false');
-    gear.title = 'Choose metadata fields';
     var ns = 'http://www.w3.org/2000/svg';
-    var svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('width', '14');
-    svg.setAttribute('height', '14');
-    svg.setAttribute('fill', 'currentColor');
-    svg.setAttribute('aria-hidden', 'true');
-    svg.setAttribute('focusable', 'false');
-    var cog = document.createElementNS(ns, 'path');
-    cog.setAttribute('d', META_GEAR_PATH);
-    svg.appendChild(cog);
-    gear.appendChild(svg);
-    summary.appendChild(gear);
+    var gear = directChild(summary, '.' + META_GEAR_CLASS);
+    if (!gear) {
+      gear = makeMetaIconButton(META_GEAR_CLASS, 'Choose metadata fields');
+      var cogSvg = document.createElementNS(ns, 'svg');
+      cogSvg.setAttribute('viewBox', '0 0 24 24');
+      cogSvg.setAttribute('width', '14');
+      cogSvg.setAttribute('height', '14');
+      cogSvg.setAttribute('fill', 'currentColor');
+      cogSvg.setAttribute('aria-hidden', 'true');
+      cogSvg.setAttribute('focusable', 'false');
+      var cog = document.createElementNS(ns, 'path');
+      cog.setAttribute('d', META_GEAR_PATH);
+      cogSvg.appendChild(cog);
+      gear.appendChild(cogSvg);
+      var existingReorder = directChild(summary, '.' + META_REORDER_CLASS);
+      if (existingReorder) summary.insertBefore(gear, existingReorder.nextSibling);
+      else summary.appendChild(gear);
+    }
+    var reorder = directChild(summary, '.' + META_REORDER_CLASS);
+    if (!reorder) {
+      reorder = makeMetaIconButton(META_REORDER_CLASS, 'Reorder metadata fields');
+      var arrowSvg = document.createElementNS(ns, 'svg');
+      arrowSvg.setAttribute('viewBox', '0 0 24 24');
+      arrowSvg.setAttribute('width', '14');
+      arrowSvg.setAttribute('height', '14');
+      arrowSvg.setAttribute('fill', 'none');
+      arrowSvg.setAttribute('stroke', 'currentColor');
+      arrowSvg.setAttribute('stroke-width', '2.2');
+      arrowSvg.setAttribute('stroke-linecap', 'round');
+      arrowSvg.setAttribute('stroke-linejoin', 'round');
+      arrowSvg.setAttribute('aria-hidden', 'true');
+      arrowSvg.setAttribute('focusable', 'false');
+      for (var i = 0; i < META_REORDER_PATHS.length; i++) {
+        var arrow = document.createElementNS(ns, 'path');
+        arrow.setAttribute('d', META_REORDER_PATHS[i]);
+        arrowSvg.appendChild(arrow);
+      }
+      reorder.appendChild(arrowSvg);
+      if (gear.parentNode === summary) summary.insertBefore(reorder, gear);
+      else summary.appendChild(reorder);
+    }
     return gear;
+  }
+
+  function metaMenuButtons(menu) {
+    var col = menu ? menu.parentElement : null;
+    return {
+      col: col,
+      // Both buttons sit inside the card summary, not directly in the column.
+      gear: col ? col.querySelector('.' + META_GEAR_CLASS) : null,
+      reorder: col ? col.querySelector('.' + META_REORDER_CLASS) : null
+    };
+  }
+
+  // Show which button owns the open panel: "fields" for the gear, "order"
+  // for the reorder button, neither while the panel is closed.
+  function setMetaMenuMode(menu, mode) {
+    if (!menu) return;
+    var next = mode === META_MODE_ORDER ? META_MODE_ORDER : META_MODE_FIELDS;
+    if (menu.getAttribute(META_MODE_ATTR) !== next) menu.setAttribute(META_MODE_ATTR, next);
+    var buttons = metaMenuButtons(menu);
+    var open = !menu.hidden;
+    var orderOpen = open && next === META_MODE_ORDER;
+    var fieldsOpen = open && next === META_MODE_FIELDS;
+    if (buttons.gear) {
+      buttons.gear.setAttribute('aria-expanded', fieldsOpen ? 'true' : 'false');
+      buttons.gear.classList.toggle('is-open', fieldsOpen);
+    }
+    if (buttons.reorder) {
+      buttons.reorder.setAttribute('aria-expanded', orderOpen ? 'true' : 'false');
+      buttons.reorder.classList.toggle('is-open', orderOpen);
+    }
   }
 
   function closeMetaMenu(menu) {
     if (!menu || menu.hidden) return;
     menu.hidden = true;
     menu.style.maxHeight = '';
-    var col = menu.parentElement;
-    var gear = col ? col.querySelector('.' + META_GEAR_CLASS) : null;
-    if (gear) {
-      gear.setAttribute('aria-expanded', 'false');
-      gear.classList.remove('is-open');
-    }
+    setMetaMenuMode(menu, META_MODE_FIELDS);
   }
 
   // Keep the open panel inside the right column and the viewport: align its
@@ -634,104 +914,360 @@
     menu.style.maxHeight = Math.max(96, room - extra) + 'px';
   }
 
-  function openMetaMenu(menu, gear) {
-    if (!menu || !gear) return;
+  function openMetaMenu(menu, button, mode) {
+    if (!menu || !button) return;
+    var next = mode === META_MODE_ORDER ? META_MODE_ORDER : META_MODE_FIELDS;
     menu.hidden = false;
-    gear.setAttribute('aria-expanded', 'true');
-    gear.classList.add('is-open');
-    positionMetaMenu(menu, gear);
+    menu.setAttribute(META_MODE_ATTR, next);
+    if (menu._mtmFields) syncMetaMenu(menu, menu._mtmFields);
+    setMetaMenuMode(menu, next);
+    positionMetaMenu(menu, button);
   }
 
-  function bindMetaMenu(menu, gear) {
-    if (gear && !gear._mtmMetaBound) {
-      gear._mtmMetaBound = true;
-      gear.addEventListener('click', function (event) {
-        // The gear sits in the <details> summary; keep it from folding the card.
-        event.preventDefault();
+  // Both buttons sit in the <details> summary, so clicks must not fold the
+  // card. Clicking the button that opened the panel closes it; clicking the
+  // other one switches the same panel to that button's mode.
+  function bindMetaButton(button, menu, mode) {
+    if (!button || button._mtmMetaBound) return;
+    button._mtmMetaBound = true;
+    button.addEventListener('click', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      var current = menu.getAttribute(META_MODE_ATTR) === META_MODE_ORDER ? META_MODE_ORDER : META_MODE_FIELDS;
+      if (!menu.hidden && current === mode) {
+        closeMetaMenu(menu);
+        return;
+      }
+      openMetaMenu(menu, button, mode);
+      var first = menu.querySelector('input[' + META_ROW_FIELD_ATTR + '], button:not([disabled]), .mtm-meta-order-row');
+      if (first && typeof first.focus === 'function') first.focus();
+    });
+    button.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && !menu.hidden) {
         event.stopPropagation();
-        if (menu.hidden) {
-          openMetaMenu(menu, gear);
-          var first = menu.querySelector('input');
-          if (first) first.focus();
-        } else {
-          closeMetaMenu(menu);
-        }
-      });
-      gear.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && !menu.hidden) {
-          event.stopPropagation();
-          closeMetaMenu(menu);
-          gear.focus();
-        }
-      });
-      gear.addEventListener('focusout', function (event) {
-        if (menu.hidden) return;
-        var next = event.relatedTarget;
-        if (next && next !== menu && !menu.contains(next)) closeMetaMenu(menu);
-      });
-    }
+        closeMetaMenu(menu);
+        button.focus();
+      }
+    });
+    button.addEventListener('focusout', function (event) {
+      if (menu.hidden) return;
+      var next = event.relatedTarget;
+      if (!next) return;
+      if (next === menu || menu.contains(next)) return;
+      var buttons = metaMenuButtons(menu);
+      if (next === buttons.gear || next === buttons.reorder) return;
+      closeMetaMenu(menu);
+    });
+  }
+
+  function bindMetaMenu(menu, gear, reorder) {
+    bindMetaButton(gear, menu, META_MODE_FIELDS);
+    bindMetaButton(reorder, menu, META_MODE_ORDER);
     if (!menu._mtmMetaBound) {
       menu._mtmMetaBound = true;
       menu.addEventListener('keydown', function (event) {
         if (event.key !== 'Escape' || menu.hidden) return;
         event.stopPropagation();
+        var mode = menu.getAttribute(META_MODE_ATTR) === META_MODE_ORDER ? META_MODE_ORDER : META_MODE_FIELDS;
         closeMetaMenu(menu);
-        var col = menu.parentElement;
-        var btn = col ? col.querySelector('.' + META_GEAR_CLASS) : null;
-        if (btn) btn.focus();
+        var buttons = metaMenuButtons(menu);
+        var target = mode === META_MODE_ORDER ? (buttons.reorder || buttons.gear) : (buttons.gear || buttons.reorder);
+        if (target) target.focus();
       });
       menu.addEventListener('focusout', function (event) {
         if (menu.hidden) return;
-        var col = menu.parentElement;
-        var btn = col ? col.querySelector('.' + META_GEAR_CLASS) : null;
         var next = event.relatedTarget;
-        if (next && next !== btn && !menu.contains(next)) closeMetaMenu(menu);
+        if (!next) return;
+        if (menu.contains(next)) return;
+        var buttons = metaMenuButtons(menu);
+        if (next === buttons.gear || next === buttons.reorder) return;
+        closeMetaMenu(menu);
       });
     }
   }
 
-  // The switch list follows the rows in the card: rebuild only when a row is
-  // added, removed or renamed (plugin rows arriving by HTMX, say), and
-  // otherwise just update the checked states.
+  function metaSwitchRow(field) {
+    var row = document.createElement('label');
+    row.className = 'mtm-meta-row';
+    var text = document.createElement('span');
+    text.className = 'mtm-meta-title';
+    text.textContent = field.label;
+    var input = document.createElement('input');
+    input.type = 'checkbox';
+    input.setAttribute('role', 'switch');
+    input.setAttribute(META_ROW_FIELD_ATTR, field.key);
+    input.addEventListener('change', function () {
+      setMetaFieldHidden(field.key, !input.checked, true);
+    });
+    row.appendChild(text);
+    row.appendChild(input);
+    return row;
+  }
+
+  // Switch list: the stock Monbooru rows first, then a divider, then the
+  // rows Tweaks adds (hidden by default).
+  function renderMetaSwitchList(menu, fields) {
+    while (menu.firstChild) menu.removeChild(menu.firstChild);
+    var group = document.createElement('div');
+    group.className = 'mtm-meta-group';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', 'Metadata fields');
+    var title = document.createElement('div');
+    title.className = 'mtm-meta-group-title';
+    title.setAttribute('aria-hidden', 'true');
+    title.textContent = 'Show in card';
+    group.appendChild(title);
+    var originals = [];
+    var added = [];
+    for (var i = 0; i < fields.length; i++) {
+      if (isTweakMetaRow(fields[i].row)) added.push(fields[i]);
+      else originals.push(fields[i]);
+    }
+    for (var o = 0; o < originals.length; o++) group.appendChild(metaSwitchRow(originals[o]));
+    if (originals.length && added.length) {
+      var divider = document.createElement('div');
+      divider.className = 'mtm-meta-divider';
+      divider.setAttribute('role', 'separator');
+      group.appendChild(divider);
+    }
+    for (var a = 0; a < added.length; a++) group.appendChild(metaSwitchRow(added[a]));
+    menu.appendChild(group);
+  }
+
+  function metaOrderKeys(menu) {
+    var rows = menu.querySelectorAll('.mtm-meta-order-row');
+    var keys = [];
+    for (var i = 0; i < rows.length; i++) keys.push(rows[i].getAttribute(META_ROW_FIELD_ATTR));
+    return keys;
+  }
+
+  function metaOrderSvg(ns, paths, viewBox) {
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', viewBox || '0 0 24 24');
+    svg.setAttribute('width', '12');
+    svg.setAttribute('height', '12');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    for (var i = 0; i < paths.length; i++) {
+      var path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', paths[i]);
+      svg.appendChild(path);
+    }
+    return svg;
+  }
+
+  function moveMetaField(menu, key, delta) {
+    var keys = metaOrderKeys(menu);
+    var from = keys.indexOf(key);
+    var to = from + delta;
+    if (from < 0 || to < 0 || to >= keys.length) return;
+    keys.splice(from, 1);
+    keys.splice(to, 0, key);
+    setMetaOrder(keys, true);
+  }
+
+  // Drag and drop: dragKey lands before or after targetKey in the list.
+  function moveMetaKey(menu, dragKey, targetKey, after) {
+    if (!dragKey || dragKey === targetKey) return;
+    var keys = metaOrderKeys(menu);
+    var from = keys.indexOf(dragKey);
+    if (from < 0) return;
+    keys.splice(from, 1);
+    var to = keys.indexOf(targetKey);
+    if (to < 0) return;
+    if (after) to += 1;
+    keys.splice(to, 0, dragKey);
+    setMetaOrder(keys, true);
+  }
+
+  function clearMetaDrag(menu) {
+    menu._mtmDragKey = '';
+    var rows = menu.querySelectorAll('.mtm-meta-order-row');
+    for (var i = 0; i < rows.length; i++) {
+      rows[i].classList.remove('is-dragging');
+      rows[i].classList.remove('is-drop-before');
+      rows[i].classList.remove('is-drop-after');
+    }
+  }
+
+  function showMetaDrop(menu, target, after) {
+    var rows = menu.querySelectorAll('.mtm-meta-order-row');
+    for (var i = 0; i < rows.length; i++) {
+      rows[i].classList.remove('is-drop-before');
+      rows[i].classList.remove('is-drop-after');
+    }
+    if (target.getAttribute(META_ROW_FIELD_ATTR) === menu._mtmDragKey) return;
+    target.classList.add(after ? 'is-drop-after' : 'is-drop-before');
+  }
+
+  function metaMoveButton(menu, field, dir, disabled) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'mtm-meta-move';
+    button.setAttribute(META_ROW_MOVE_ATTR, dir);
+    button.setAttribute(META_ROW_FIELD_ATTR, field.key);
+    button.setAttribute('aria-label', 'Move ' + field.label + (dir === 'up' ? ' up' : ' down'));
+    button.title = dir === 'up' ? 'Move up' : 'Move down';
+    button.disabled = !!disabled;
+    button.appendChild(metaOrderSvg(ns, [dir === 'up' ? 'M6 14l6-6 6 6' : 'M6 10l6 6 6-6']));
+    button.addEventListener('click', function () {
+      moveMetaField(menu, field.key, dir === 'up' ? -1 : 1);
+    });
+    return button;
+  }
+
+  function metaOrderRow(menu, field, index, count) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var row = document.createElement('li');
+    row.className = 'mtm-meta-order-row';
+    row.setAttribute(META_ROW_FIELD_ATTR, field.key);
+    row.setAttribute('draggable', 'true');
+    row.tabIndex = -1;
+    if (detailHiddenMeta.indexOf(field.key) >= 0) row.classList.add('is-hidden');
+    // Drag grip (the whole row is draggable; this is its visual handle).
+    var grip = document.createElementNS(ns, 'svg');
+    grip.setAttribute('class', 'mtm-meta-grip');
+    grip.setAttribute('viewBox', '0 0 24 24');
+    grip.setAttribute('width', '12');
+    grip.setAttribute('height', '12');
+    grip.setAttribute('fill', 'currentColor');
+    grip.setAttribute('aria-hidden', 'true');
+    grip.setAttribute('focusable', 'false');
+    for (var d = 0; d < META_GRIP_DOTS.length; d++) {
+      var dot = document.createElementNS(ns, 'circle');
+      dot.setAttribute('cx', String(META_GRIP_DOTS[d][0]));
+      dot.setAttribute('cy', String(META_GRIP_DOTS[d][1]));
+      dot.setAttribute('r', '1.6');
+      grip.appendChild(dot);
+    }
+    row.appendChild(grip);
+    var text = document.createElement('span');
+    text.className = 'mtm-meta-title';
+    text.textContent = field.label;
+    row.appendChild(text);
+    row.appendChild(metaMoveButton(menu, field, 'up', index === 0));
+    row.appendChild(metaMoveButton(menu, field, 'down', index === count - 1));
+
+    row.addEventListener('dragstart', function (event) {
+      menu._mtmDragKey = field.key;
+      row.classList.add('is-dragging');
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        try { event.dataTransfer.setData('text/plain', field.key); } catch (e) {}
+      }
+    });
+    row.addEventListener('dragend', function () {
+      clearMetaDrag(menu);
+    });
+    row.addEventListener('dragover', function (event) {
+      if (!menu._mtmDragKey) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      var box = row.getBoundingClientRect();
+      showMetaDrop(menu, row, event.clientY > box.top + box.height / 2);
+    });
+    row.addEventListener('dragleave', function () {
+      row.classList.remove('is-drop-before');
+      row.classList.remove('is-drop-after');
+    });
+    row.addEventListener('drop', function (event) {
+      var dragKey = menu._mtmDragKey;
+      if (!dragKey) return;
+      event.preventDefault();
+      var box = row.getBoundingClientRect();
+      var after = event.clientY > box.top + box.height / 2;
+      clearMetaDrag(menu);
+      moveMetaKey(menu, dragKey, field.key, after);
+    });
+    return row;
+  }
+
+  // Reorder list: every field, hidden ones included, in the order the card
+  // shows them, with a drag handle and up/down buttons on each row.
+  function renderMetaOrderList(menu, fields) {
+    var ordered = orderMetaFields(fields, detailMetaOrder);
+    while (menu.firstChild) menu.removeChild(menu.firstChild);
+    var group = document.createElement('div');
+    group.className = 'mtm-meta-group mtm-meta-order-group';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', 'Reorder metadata fields');
+    var title = document.createElement('div');
+    title.className = 'mtm-meta-group-title';
+    title.setAttribute('aria-hidden', 'true');
+    title.textContent = 'Reorder fields';
+    group.appendChild(title);
+    var list = document.createElement('ul');
+    list.className = 'mtm-meta-order-list';
+    for (var i = 0; i < ordered.length; i++) {
+      list.appendChild(metaOrderRow(menu, ordered[i], i, ordered.length));
+    }
+    group.appendChild(list);
+    if (detailMetaOrder.length) {
+      var reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'mtm-meta-reset';
+      reset.textContent = 'Reset order';
+      reset.title = 'Put the fields back in Monbooru\'s order';
+      reset.addEventListener('click', function () {
+        setMetaOrder([], true);
+      });
+      group.appendChild(reset);
+    }
+    menu.appendChild(group);
+  }
+
+  // Both lists follow the rows in the card: rebuild only when a row is
+  // added, removed or renamed (plugin rows arriving by HTMX, say), when the
+  // mode changes or when the order changes; otherwise just update the
+  // switch states.
   function syncMetaMenu(menu, fields) {
-    var sig = fields.map(function (field) { return field.key + '\u0000' + field.label; }).join('\u0001');
+    menu._mtmFields = fields;
+    var mode = menu.getAttribute(META_MODE_ATTR) === META_MODE_ORDER ? META_MODE_ORDER : META_MODE_FIELDS;
+    var orderedKeys = '';
+    if (mode === META_MODE_ORDER) {
+      var ordered = orderMetaFields(fields, detailMetaOrder);
+      var orderedList = [];
+      for (var o = 0; o < ordered.length; o++) orderedList.push(ordered[o].key);
+      orderedKeys = orderedList.join('\u0002');
+    }
+    var sig = mode + '\u0003' + orderedKeys + '\u0003' + (detailMetaOrder.length ? '1' : '0') + '\u0003' +
+      fields.map(function (field) { return field.key + '\u0000' + field.label; }).join('\u0001');
     if (menu._mtmFieldsSig !== sig) {
       var active = document.activeElement;
-      var activeKey = active && menu.contains(active) ? active.getAttribute(META_ROW_FIELD_ATTR) : null;
-      while (menu.firstChild) menu.removeChild(menu.firstChild);
-      var group = document.createElement('div');
-      group.className = 'mtm-meta-group';
-      group.setAttribute('role', 'group');
-      group.setAttribute('aria-label', 'Metadata fields');
-      var title = document.createElement('div');
-      title.className = 'mtm-meta-group-title';
-      title.setAttribute('aria-hidden', 'true');
-      title.textContent = 'Show in card';
-      group.appendChild(title);
-      fields.forEach(function (field) {
-        var row = document.createElement('label');
-        row.className = 'mtm-meta-row';
-        var text = document.createElement('span');
-        text.className = 'mtm-meta-title';
-        text.textContent = field.label;
-        var input = document.createElement('input');
-        input.type = 'checkbox';
-        input.setAttribute('role', 'switch');
-        input.setAttribute(META_ROW_FIELD_ATTR, field.key);
-        input.addEventListener('change', function () {
-          setMetaFieldHidden(field.key, !input.checked, true);
-        });
-        row.appendChild(text);
-        row.appendChild(input);
-        group.appendChild(row);
-      });
-      menu.appendChild(group);
+      var inside = !!(active && menu.contains(active));
+      var activeKey = inside ? active.getAttribute(META_ROW_FIELD_ATTR) : null;
+      var activeMove = inside ? active.getAttribute(META_ROW_MOVE_ATTR) : null;
+      // Reset order removes the button that was pressed; keep focus inside
+      // the reorder list so Escape and the arrow keys still work.
+      var resetActive = !!(inside && active.classList && active.classList.contains('mtm-meta-reset'));
+      if (mode === META_MODE_ORDER) renderMetaOrderList(menu, fields);
+      else renderMetaSwitchList(menu, fields);
       menu._mtmFieldsSig = sig;
       if (activeKey) {
-        var again = menu.querySelector('input[' + META_ROW_FIELD_ATTR + '="' + activeKey + '"]');
-        if (again) again.focus();
+        var again = null;
+        if (activeMove) {
+          again = menu.querySelector('button[' + META_ROW_MOVE_ATTR + '="' + activeMove + '"][' + META_ROW_FIELD_ATTR + '="' + activeKey + '"]:not([disabled])');
+          if (!again) {
+            var other = activeMove === 'up' ? 'down' : 'up';
+            again = menu.querySelector('button[' + META_ROW_MOVE_ATTR + '="' + other + '"][' + META_ROW_FIELD_ATTR + '="' + activeKey + '"]:not([disabled])');
+          }
+          if (!again) again = menu.querySelector('.mtm-meta-order-row[' + META_ROW_FIELD_ATTR + '="' + activeKey + '"]');
+        } else {
+          again = menu.querySelector('input[' + META_ROW_FIELD_ATTR + '="' + activeKey + '"]');
+        }
+        if (again && typeof again.focus === 'function') again.focus();
+      } else if (resetActive) {
+        var firstMove = menu.querySelector('button[' + META_ROW_MOVE_ATTR + ']:not([disabled])');
+        if (firstMove && typeof firstMove.focus === 'function') firstMove.focus();
       }
     }
+    if (mode === META_MODE_ORDER) return;
     var inputs = menu.querySelectorAll('input[' + META_ROW_FIELD_ATTR + ']');
     for (var i = 0; i < inputs.length; i++) {
       var want = detailHiddenMeta.indexOf(inputs[i].getAttribute(META_ROW_FIELD_ATTR)) < 0;
@@ -744,10 +1280,12 @@
     var content = panel ? directChild(panel, '.detail-meta-content') : null;
     if (!panel || !content) return;
     addDerivedMetaRows(content);
+    applyMetaOrder(content);
     var fields = collectMetaFields(content);
     applyHiddenMeta(fields);
 
     var gear = ensureMetaGear(panel);
+    var reorder = gear && gear.parentNode ? directChild(gear.parentNode, '.' + META_REORDER_CLASS) : null;
     var menu = directChild(metaCol, '.' + META_PANEL_CLASS);
     if (!menu) {
       menu = document.createElement('div');
@@ -756,6 +1294,7 @@
       menu.hidden = true;
       menu.setAttribute('role', 'group');
       menu.setAttribute('aria-label', 'Metadata fields');
+      menu.setAttribute(META_MODE_ATTR, META_MODE_FIELDS);
     }
     // Keep the popover directly after the card so the relocated controls
     // stay the last child of the right column.
@@ -764,11 +1303,14 @@
     }
     if (gear) {
       if (gear.getAttribute('aria-controls') !== menu.id) gear.setAttribute('aria-controls', menu.id);
-      bindMetaMenu(menu, gear);
+      if (reorder && reorder.getAttribute('aria-controls') !== menu.id) reorder.setAttribute('aria-controls', menu.id);
+      bindMetaMenu(menu, gear, reorder);
       syncMetaMenu(menu, fields);
       if (!menu.hidden) {
-        gear.setAttribute('aria-expanded', 'true');
-        positionMetaMenu(menu, gear);
+        var mode = menu.getAttribute(META_MODE_ATTR) === META_MODE_ORDER ? META_MODE_ORDER : META_MODE_FIELDS;
+        setMetaMenuMode(menu, mode);
+        var anchor = mode === META_MODE_ORDER ? (reorder || gear) : gear;
+        positionMetaMenu(menu, anchor);
       }
     }
   }
@@ -862,7 +1404,7 @@
       previews: readPreviewsFallback(),
       previewSize: readPreviewSizeFallback(),
       prefetch: readPrefetchFallback(),
-      hiddenMeta: readHiddenMetaFallback()
+      metaPrefs: readMetaPrefsFallback() || defaultMetaPrefs()
     };
   }
 
@@ -883,7 +1425,10 @@
         defaults[PREVIEWS_KEY] = true;
         defaults[PREVIEW_KEY] = DEFAULT_PREVIEW;
         defaults[PREFETCH_KEY] = DEFAULT_PREFETCH;
-        defaults[HIDDEN_META_KEY] = [];
+        // null marks "not stored yet", so a fresh install gets the defaults
+        // and an older release's hidden list is carried over.
+        defaults[META_PREFS_KEY] = null;
+        defaults[HIDDEN_META_KEY] = null;
         area.get(defaults, function (items) {
           var failure = null;
           try {
@@ -895,7 +1440,11 @@
             previews: normalizePreviews(items[PREVIEWS_KEY]),
             previewSize: normalizePreviewSize(items[PREVIEW_KEY]),
             prefetch: normalizePrefetch(items[PREFETCH_KEY]),
-            hiddenMeta: normalizeHiddenMeta(items[HIDDEN_META_KEY])
+            metaPrefs: items[META_PREFS_KEY] !== null && typeof items[META_PREFS_KEY] !== 'undefined'
+              ? (parseMetaPrefs(items[META_PREFS_KEY]) || defaultMetaPrefs())
+              : (items[HIDDEN_META_KEY] !== null && typeof items[HIDDEN_META_KEY] !== 'undefined'
+                ? { hidden: mergeDefaultHidden(normalizeHiddenMeta(items[HIDDEN_META_KEY])), order: [] }
+                : defaultMetaPrefs())
           });
         });
         // A stale extension context can leave the callback uncalled.
@@ -1396,7 +1945,14 @@
           if (PREVIEWS_KEY in changes) setPreviews(changes[PREVIEWS_KEY].newValue);
           if (PREVIEW_KEY in changes) setPreviewSize(changes[PREVIEW_KEY].newValue);
           if (PREFETCH_KEY in changes) setPrefetch(changes[PREFETCH_KEY].newValue);
-          if (HIDDEN_META_KEY in changes) setHiddenMeta(changes[HIDDEN_META_KEY].newValue);
+          if (META_PREFS_KEY in changes) setMetaPrefs(changes[META_PREFS_KEY].newValue);
+          else if (HIDDEN_META_KEY in changes) {
+            // An older release's hidden list arriving from another device.
+            setMetaPrefs({
+              hidden: mergeDefaultHidden(normalizeHiddenMeta(changes[HIDDEN_META_KEY].newValue)),
+              order: detailMetaOrder
+            });
+          }
         });
       }
     } catch (e) {}
@@ -1407,7 +1963,9 @@
       if (event.key === PREVIEWS_FALLBACK_KEY || event.key === null) setPreviews(readPreviewsFallback());
       if (event.key === PREVIEW_FALLBACK_KEY || event.key === null) setPreviewSize(readPreviewSizeFallback());
       if (event.key === PREFETCH_FALLBACK_KEY || event.key === null) setPrefetch(readPrefetchFallback());
-      if (event.key === HIDDEN_META_FALLBACK_KEY || event.key === null) setHiddenMeta(readHiddenMetaFallback());
+      if (event.key === META_PREFS_FALLBACK_KEY || event.key === HIDDEN_META_FALLBACK_KEY || event.key === null) {
+        setMetaPrefs(readMetaPrefsFallback() || defaultMetaPrefs());
+      }
     });
     window.addEventListener('monbooru-tweaks:changed', function (event) {
       var change = event && event.detail;
@@ -1421,17 +1979,25 @@
       else setPreviewSize(readPreviewSizeFallback());
       if (change && PREFETCH_KEY in change) setPrefetch(change[PREFETCH_KEY]);
       else setPrefetch(readPrefetchFallback());
-      if (change && HIDDEN_META_KEY in change) setHiddenMeta(change[HIDDEN_META_KEY]);
-      else setHiddenMeta(readHiddenMetaFallback());
+      if (change && META_PREFS_KEY in change) {
+        setMetaPrefs(change[META_PREFS_KEY]);
+      } else if (change && HIDDEN_META_KEY in change) {
+        setMetaPrefs({ hidden: mergeDefaultHidden(normalizeHiddenMeta(change[HIDDEN_META_KEY])), order: detailMetaOrder });
+      } else {
+        var localPrefs = readMetaPrefsFallback();
+        if (localPrefs || !storageArea()) setMetaPrefs(localPrefs || defaultMetaPrefs());
+      }
     });
     // A click anywhere outside the open metadata popover closes it.
     document.addEventListener('pointerdown', function (event) {
       var menu = document.querySelector('.' + META_PANEL_CLASS + ':not([hidden])');
       if (!menu) return;
-      var col = menu.parentElement;
-      var gear = col ? col.querySelector('.' + META_GEAR_CLASS) : null;
       var target = event.target;
-      if (target && target.nodeType === 1 && (menu.contains(target) || (gear && gear.contains(target)))) return;
+      if (target && target.nodeType === 1) {
+        if (menu.contains(target)) return;
+        var buttons = metaMenuButtons(menu);
+        if ((buttons.gear && buttons.gear.contains(target)) || (buttons.reorder && buttons.reorder.contains(target))) return;
+      }
       closeMetaMenu(menu);
     }, true);
     enhance();
@@ -1444,16 +2010,17 @@
     var nextPreviews = normalizePreviews(settings.previews);
     var nextPreviewSize = normalizePreviewSize(settings.previewSize);
     var nextPrefetch = normalizePrefetch(settings.prefetch);
-    var nextHiddenMeta = normalizeHiddenMeta(settings.hiddenMeta);
+    var nextMetaPrefs = parseMetaPrefs(settings.metaPrefs) || defaultMetaPrefs();
     if (nextMargin === detailMargin && nextMove === detailMove && nextPreviews === detailPreviews &&
         nextPreviewSize === previewSize && nextPrefetch === prefetchCount &&
-        sameHiddenMeta(nextHiddenMeta, detailHiddenMeta)) return;
+        sameMetaPrefs(nextMetaPrefs, { hidden: detailHiddenMeta, order: detailMetaOrder })) return;
     detailMargin = nextMargin;
     detailMove = nextMove;
     detailPreviews = nextPreviews;
     previewSize = nextPreviewSize;
     prefetchCount = nextPrefetch;
-    detailHiddenMeta = nextHiddenMeta;
+    detailHiddenMeta = nextMetaPrefs.hidden;
+    detailMetaOrder = nextMetaPrefs.order;
     enhance();
   });
 })();

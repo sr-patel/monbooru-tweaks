@@ -16,6 +16,24 @@ const LAYOUT_SCRIPT = path.join(ROOT, 'src', 'layout.js');
 const MASONRY_SCRIPT = path.join(ROOT, 'src', 'masonry.js');
 const MASONRY_STYLE = path.join(ROOT, 'src', 'masonry.css');
 
+// Metadata card preferences (page localStorage fallback keys).
+const META_PREFS_KEY = 'monbooru-tweaks.detail-meta-prefs';
+const META_LEGACY_KEY = 'monbooru-tweaks.detail-hidden-meta';
+// Tweaks' own rows start hidden for a fresh profile.
+const DEFAULT_HIDDEN_META = ['aspect-ratio', 'file-name', 'file-url', 'folder', 'megapixels', 'orientation'];
+// Fixture card order: Monbooru's rows with the derived rows under their sources.
+const FIXTURE_CARD_LABELS = ['Image ID', 'File URL', 'Path', 'Folder', 'File name', 'Type', 'Resolution', 'Orientation', 'Aspect ratio', 'Megapixels', 'File size', 'Sources'];
+const FIXTURE_CARD_KEYS = ['image-id', 'file-url', 'path', 'folder', 'file-name', 'type', 'resolution', 'orientation', 'aspect-ratio', 'megapixels', 'file-size', 'sources'];
+// Switch panel order: stock rows in card order, then Tweaks rows in card order.
+const FIXTURE_MENU_LABELS = ['Image ID', 'Path', 'Type', 'Resolution', 'File size', 'Sources', 'File URL', 'Folder', 'File name', 'Orientation', 'Aspect ratio', 'Megapixels'];
+const FIXTURE_MENU_KEYS = ['image-id', 'path', 'type', 'resolution', 'file-size', 'sources', 'file-url', 'folder', 'file-name', 'orientation', 'aspect-ratio', 'megapixels'];
+const FIXTURE_STOCK_LABELS = ['Image ID', 'Path', 'Type', 'Resolution', 'File size', 'Sources'];
+// Switch states for a fresh profile: stock rows on, Tweaks rows off.
+const FIXTURE_DEFAULT_CHECKED = [true, true, true, true, true, true, false, false, false, false, false, false];
+const clearMetaPrefs = (page) => page.evaluate((keys) => {
+  for (const key of keys) localStorage.removeItem(key);
+}, [META_PREFS_KEY, META_LEGACY_KEY]);
+
 function browserCandidates() {
   const fromEnv = [process.env.CHROME_PATH, process.env.EXTENSION_CHROME_PATH].filter(Boolean);
   if (process.platform === 'win32') {
@@ -728,6 +746,7 @@ function readDetail(page) {
         const rowInfo = rows.map(readRow);
         const menu = metaCol ? Array.from(metaCol.children).find((el) => el.classList.contains('mtm-meta-panel')) : null;
         const gear = details ? details.querySelector(':scope > summary > .mtm-meta-gear') : null;
+        const reorder = details ? details.querySelector(':scope > summary > .mtm-meta-reorder') : null;
         const menuItems = menu ? Array.from(menu.querySelectorAll('.mtm-meta-row')).map((row) => {
           const input = row.querySelector('input[data-mtm-meta-field]');
           const title = row.querySelector('.mtm-meta-title');
@@ -740,6 +759,31 @@ function readDetail(page) {
             switchRect: rect(input)
           };
         }) : [];
+        const divider = menu ? menu.querySelector('.mtm-meta-divider') : null;
+        const dividerTitle = (el) => {
+          if (!el) return null;
+          const title = el.querySelector('.mtm-meta-title');
+          return title ? title.textContent : null;
+        };
+        const orderRows = menu ? Array.from(menu.querySelectorAll('.mtm-meta-order-row')).map((row) => {
+          const up = row.querySelector('button[data-mtm-meta-move="up"]');
+          const down = row.querySelector('button[data-mtm-meta-move="down"]');
+          const title = row.querySelector('.mtm-meta-title');
+          return {
+            key: row.getAttribute('data-mtm-meta-field'),
+            label: title ? title.textContent : null,
+            draggable: row.getAttribute('draggable'),
+            hidden: row.classList.contains('is-hidden'),
+            grip: !!row.querySelector('.mtm-meta-grip'),
+            upDisabled: up ? up.disabled : null,
+            downDisabled: down ? down.disabled : null,
+            upLabel: up ? up.getAttribute('aria-label') : null,
+            downLabel: down ? down.getAttribute('aria-label') : null,
+            upRect: rect(up),
+            downRect: rect(down)
+          };
+        }) : [];
+        const reset = menu ? menu.querySelector('.mtm-meta-reset') : null;
         const summary = details ? details.querySelector(':scope > summary') : null;
         return {
           detailsOpen: details ? details.open : null,
@@ -766,6 +810,20 @@ function readDetail(page) {
             position: getComputedStyle(gear).position,
             rect: rect(gear)
           } : null,
+          reorder: reorder ? {
+            inSummary: !!(summary && reorder.parentElement === summary),
+            isLastInSummary: !!(summary && summary.lastElementChild === reorder),
+            beforeGear: !!(gear && reorder.nextElementSibling === gear),
+            label: reorder.getAttribute('aria-label'),
+            title: reorder.getAttribute('title'),
+            hasPopup: reorder.getAttribute('aria-haspopup'),
+            expanded: reorder.getAttribute('aria-expanded'),
+            open: reorder.classList.contains('is-open'),
+            controls: reorder.getAttribute('aria-controls'),
+            svg: !!reorder.querySelector('svg path[d]'),
+            position: getComputedStyle(reorder).position,
+            rect: rect(reorder)
+          } : null,
           menu: menu ? {
             id: menu.id,
             hidden: menu.hidden,
@@ -774,11 +832,24 @@ function readDetail(page) {
             isLastInMetaCol: menu.parentElement === metaCol && metaCol.lastElementChild === menu,
             ariaLabel: menu.getAttribute('aria-label'),
             role: menu.getAttribute('role'),
+            mode: menu.getAttribute('data-mtm-meta-mode'),
             groupTitle: menu.querySelector('.mtm-meta-group-title') ? menu.querySelector('.mtm-meta-group-title').textContent : null,
             items: menuItems,
             labels: menuItems.map((item) => item.title),
             keys: menuItems.map((item) => item.key),
             checked: menuItems.map((item) => item.checked),
+            divider: divider ? {
+              role: divider.getAttribute('role'),
+              before: dividerTitle(divider.previousElementSibling),
+              after: dividerTitle(divider.nextElementSibling),
+              height: Math.round(divider.getBoundingClientRect().height * 10) / 10,
+              visible: getComputedStyle(divider).display !== 'none'
+            } : null,
+            dividerCount: menu.querySelectorAll('.mtm-meta-divider').length,
+            order: orderRows,
+            orderKeys: orderRows.map((row) => row.key),
+            orderLabels: orderRows.map((row) => row.label),
+            reset: reset ? reset.textContent : null,
             rect: rect(menu),
             computedPosition: getComputedStyle(menu).position,
             scrollHeight: menu.scrollHeight,
@@ -787,6 +858,9 @@ function readDetail(page) {
           } : null,
           menuCount: metaCol ? metaCol.querySelectorAll(':scope > .mtm-meta-panel').length : 0,
           gearCount: metaCol ? metaCol.querySelectorAll('.mtm-meta-gear').length : 0,
+          reorderCount: metaCol ? metaCol.querySelectorAll('.mtm-meta-reorder').length : 0,
+          ordered: content ? content.classList.contains('mtm-meta-ordered') : null,
+          merged: content ? content.classList.contains('mtm-meta-merged') : null,
           detailsCount: metaCol ? Array.from(metaCol.children).filter((el) => el.classList.contains('detail-meta-panel')).length : 0,
           focus: document.activeElement ? (document.activeElement.getAttribute('data-mtm-meta-field') || document.activeElement.className || document.activeElement.tagName) : null
         };
@@ -2204,6 +2278,17 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
   });
 
   await t.test('opens the folder when the Metadata folder link is clicked', async () => {
+    // The Folder row is one of Tweaks' rows, so it starts switched off;
+    // turn it on from the gear panel before clicking it.
+    await page.waitForFunction(() => !!document.querySelector('.mtm-meta-gear'), null, { timeout: 5000 });
+    await page.click('.mtm-meta-gear');
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="folder"]');
+    await page.waitForFunction(() => {
+      const row = document.querySelector('tr.mtm-detail-folder-row');
+      return !!(row && !row.classList.contains('mtm-meta-hidden') && getComputedStyle(row).display !== 'none');
+    }, null, { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await clearMetaPrefs(page);
     await Promise.all([
       page.waitForURL((url) => url.pathname === '/' && url.searchParams.has('q')),
       page.click('.mtm-detail-folder-link')
@@ -2239,12 +2324,13 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
   });
 
   await t.test('lists every metadata row behind a gear and adds derived rows', async () => {
+    await clearMetaPrefs(page);
     await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
     await waitForDetail(page);
     await page.waitForFunction(() => !!document.querySelector('tr[data-mtm-meta-derived="megapixels"]'), null, { timeout: 5000 });
     const m = await readDetail(page);
-    assert.deepEqual(m.meta.labels, ['Image ID', 'File URL', 'Path', 'Folder', 'File name', 'Type', 'Resolution', 'Orientation', 'Aspect ratio', 'Megapixels', 'File size', 'Sources'], 'the card lists every field plus the derived rows in order');
-    assert.deepEqual(m.meta.keys, ['image-id', 'file-url', 'path', 'folder', 'file-name', 'type', 'resolution', 'orientation', 'aspect-ratio', 'megapixels', 'file-size', 'sources'], 'each row gets a stable key');
+    assert.deepEqual(m.meta.labels, FIXTURE_CARD_LABELS, 'the card lists every field plus the derived rows in order');
+    assert.deepEqual(m.meta.keys, FIXTURE_CARD_KEYS, 'each row gets a stable key');
     assert.equal(m.meta.derived['File URL'], fixture.url + 'images/1/file', 'File URL links to the original file derived from the Image ID');
     assert.deepEqual(m.meta.derivedLinks['File URL'], { href: fixture.url + 'images/1/file', target: '_blank', rel: 'noopener noreferrer' }, 'File URL is a safe link that opens in a new tab');
     assert.equal(m.meta.derived['File name'], 'pic.png', 'File name comes from Path');
@@ -2252,7 +2338,12 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     assert.equal(m.meta.derived['Aspect ratio'], '1.50 : 1', 'Aspect ratio comes from Resolution');
     assert.equal(m.meta.derived['Megapixels'], '0.36 MP', 'Megapixels comes from Resolution');
     assert.equal(m.meta.rows.find((row) => row.label === 'File URL').derived, true, 'File URL is a derived row');
-    assert.deepEqual(m.meta.visibleLabels, m.meta.labels, 'all fields are shown by default');
+    // Stock Monbooru rows start on; every row Tweaks adds starts off.
+    assert.deepEqual(m.meta.visibleLabels, FIXTURE_STOCK_LABELS, 'stock rows show by default and Tweaks rows start hidden');
+    assert.equal(m.meta.rows.find((row) => row.label === 'Folder').hidden, true, 'the Folder row starts hidden like the other Tweaks rows');
+    assert.equal(m.meta.rows.find((row) => row.label === 'File size').hidden, false, 'a stock row starts on');
+    assert.equal(m.meta.ordered, false, 'no custom order is applied out of the box');
+    assert.equal(m.meta.merged, false);
     assert.equal(m.meta.gearCount, 1, 'one gear is added to the Metadata card');
     assert.ok(m.meta.gear, 'the card has its own gear');
     assert.equal(m.meta.gear.inSummary, true, 'the gear lives in the card summary');
@@ -2270,6 +2361,24 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     assert.equal(m.meta.gear.expanded, 'false');
     assert.equal(m.meta.gear.svg, true);
     assert.equal(m.meta.gear.controls, m.meta.menu.id, 'the gear points at its switch panel');
+    // A reorder button sits beside the gear.
+    assert.ok(m.meta.reorder, 'the card has a reorder button beside the gear');
+    assert.equal(m.meta.reorderCount, 1, 'one reorder button is added');
+    assert.equal(m.meta.reorder.inSummary, true, 'the reorder button lives in the summary too');
+    assert.equal(m.meta.reorder.beforeGear, true, 'the reorder button sits just before the gear');
+    assert.equal(m.meta.reorder.label, 'Reorder metadata fields');
+    assert.equal(m.meta.reorder.title, 'Reorder metadata fields');
+    assert.equal(m.meta.reorder.hasPopup, 'true');
+    assert.equal(m.meta.reorder.expanded, 'false');
+    assert.equal(m.meta.reorder.open, false);
+    assert.equal(m.meta.reorder.controls, m.meta.menu.id, 'the reorder button points at the same panel');
+    assert.equal(m.meta.reorder.svg, true);
+    assert.equal(m.meta.reorder.position, 'absolute', 'the reorder button is positioned inside the summary padding');
+    assert.ok(m.meta.reorder.rect.right <= m.meta.gear.rect.left + 0.5, 'the reorder button sits left of the gear');
+    assert.ok(m.meta.gear.rect.left - m.meta.reorder.rect.right >= 1, 'a small gap separates the two buttons');
+    assert.ok(m.meta.reorder.rect.left >= m.meta.summaryRect.left && m.meta.reorder.rect.right <= m.meta.summaryRect.right + 0.5, 'the reorder button stays inside the summary bar');
+    assert.ok(m.meta.reorder.rect.top >= m.meta.summaryRect.top - 0.5 && m.meta.reorder.rect.bottom <= m.meta.summaryRect.bottom + 0.5, 'the reorder button sits vertically inside the summary bar');
+    assert.ok(parseFloat(m.meta.summaryPaddingRight) >= m.meta.summaryRect.right - m.meta.reorder.rect.left - 0.5, 'the summary keeps room for both buttons beside the title (' + m.meta.summaryPaddingRight + ')');
     assert.equal(m.meta.menu.hidden, true, 'the panel starts closed');
     assert.equal(m.meta.menu.parentIsMetaCol, true, 'the panel lives in the right column, outside the clipping card');
     assert.equal(m.meta.menu.afterDetails, true, 'the panel follows the Metadata card');
@@ -2282,15 +2391,23 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     const open = await readDetail(page);
     assert.equal(open.meta.detailsOpen, true, 'clicking the gear does not fold the Metadata card');
     assert.equal(open.meta.gear.expanded, 'true');
+    assert.equal(open.meta.reorder.expanded, 'false', 'the reorder button stays closed while the switches are open');
     assert.equal(open.meta.menu.hidden, false);
     assert.equal(open.meta.menu.computedPosition, 'absolute');
     assert.equal(open.meta.menu.role, 'group');
     assert.equal(open.meta.menu.ariaLabel, 'Metadata fields');
+    assert.equal(open.meta.menu.mode, 'fields');
     assert.equal(open.meta.menu.groupTitle, 'Show in card');
-    assert.deepEqual(open.meta.menu.labels, open.meta.labels, 'the panel lists every row in the card');
-    assert.deepEqual(open.meta.menu.keys, open.meta.keys);
-    assert.equal(open.meta.menu.checked.every(Boolean), true, 'every existing field defaults on');
+    assert.deepEqual(open.meta.menu.labels, FIXTURE_MENU_LABELS, 'stock rows come first, then the Tweaks rows in card order');
+    assert.deepEqual(open.meta.menu.keys, FIXTURE_MENU_KEYS);
+    assert.deepEqual(open.meta.menu.checked, FIXTURE_DEFAULT_CHECKED, 'stock rows default on and every Tweaks row defaults off');
     assert.equal(open.meta.menu.items.every((item) => item.role === 'switch' && item.type === 'checkbox'), true, 'each field has a switch');
+    assert.equal(open.meta.menu.dividerCount, 1, 'one divider separates the stock rows from the Tweaks rows');
+    assert.equal(open.meta.menu.divider.role, 'separator');
+    assert.equal(open.meta.menu.divider.visible, true);
+    assert.equal(open.meta.menu.divider.before, 'Sources', 'the divider comes after the last stock row');
+    assert.equal(open.meta.menu.divider.after, 'File URL', 'the divider comes before the first Tweaks row');
+    assert.ok(open.meta.menu.divider.height >= 0.5 && open.meta.menu.divider.height <= 2, 'the divider is a thin rule (' + open.meta.menu.divider.height + 'px)');
     assert.ok(open.meta.menu.rect.width > 220 && open.meta.menu.rect.width <= 248.5, 'the panel keeps the gear-panel width (' + open.meta.menu.rect.width.toFixed(1) + 'px)');
     assert.ok(open.meta.menu.rect.left >= open.metaRect.left - 0.5 && open.meta.menu.rect.right <= open.metaRect.right + 0.5, 'the panel stays inside the right column');
     assert.ok(open.meta.menu.rect.left >= -0.5 && open.meta.menu.rect.right <= open.viewportWidth + 0.5, 'the panel stays inside the viewport');
@@ -2318,107 +2435,135 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
   });
 
   await t.test('toggles metadata fields on and off and remembers the hidden ones', async () => {
-    const HIDDEN_KEY = 'monbooru-tweaks.detail-hidden-meta';
-    await page.evaluate((key) => localStorage.removeItem(key), HIDDEN_KEY);
+    await clearMetaPrefs(page);
     await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
     await waitForDetail(page);
     await page.waitForFunction(() => !!document.querySelector('.mtm-meta-gear'), null, { timeout: 5000 });
+    const readPrefs = () => page.evaluate((key) => {
+      const raw = localStorage.getItem(key);
+      return raw === null ? null : JSON.parse(raw);
+    }, META_PREFS_KEY);
+    assert.equal(await readPrefs(), null, 'a fresh profile stores nothing until a field is changed');
+    assert.deepEqual((await readDetail(page)).meta.visibleLabels, FIXTURE_STOCK_LABELS, 'a fresh profile shows only the stock Monbooru rows');
     await page.click('.mtm-meta-gear');
     assert.equal((await readDetail(page)).meta.menu.hidden, false);
+    assert.deepEqual((await readDetail(page)).meta.menu.checked, FIXTURE_DEFAULT_CHECKED, 'stock rows start on and Tweaks rows start off');
 
-    // Switch File size off: the row hides, the panel and card stay open.
-    await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-size"]');
+    // Switch File URL on: its row appears, the panel and card stay open.
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-url"]');
     await page.waitForFunction(() => {
-      const rows = Array.from(document.querySelectorAll('.detail-meta-content .meta-table tr'));
-      const row = rows.find((tr) => tr.querySelector(':scope > th') && tr.querySelector(':scope > th').textContent.trim() === 'File size');
-      return !!(row && row.classList.contains('mtm-meta-hidden') && getComputedStyle(row).display === 'none');
+      const row = document.querySelector('tr[data-mtm-meta-derived="file-url"]');
+      return !!(row && !row.classList.contains('mtm-meta-hidden') && getComputedStyle(row).display !== 'none');
     }, null, { timeout: 5000 });
     const one = await readDetail(page);
     assert.equal(one.meta.menu.hidden, false, 'the panel stays open while toggling');
     assert.equal(one.meta.detailsOpen, true, 'the card stays open while toggling');
-    assert.equal(one.meta.rows.find((row) => row.label === 'File size').hidden, true);
-    assert.equal(one.meta.rows.find((row) => row.label === 'File size').display, 'none', 'a hidden row takes no space');
-    assert.equal(one.meta.menu.items.find((item) => item.key === 'file-size').checked, false);
-    assert.deepEqual(one.meta.visibleLabels, ['Image ID', 'File URL', 'Path', 'Folder', 'File name', 'Type', 'Resolution', 'Orientation', 'Aspect ratio', 'Megapixels', 'Sources'], 'only the switched-off field is hidden');
-    assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '["file-size"]', 'the hidden field is saved by its key');
+    assert.equal(one.meta.rows.find((row) => row.label === 'File URL').hidden, false);
+    assert.equal(one.meta.menu.items.find((item) => item.key === 'file-url').checked, true);
+    assert.deepEqual(one.meta.visibleLabels, ['Image ID', 'File URL', 'Path', 'Type', 'Resolution', 'File size', 'Sources'], 'switching File URL on shows only that extra row');
+    assert.deepEqual(await readPrefs(), { hidden: ['aspect-ratio', 'file-name', 'folder', 'megapixels', 'orientation'], order: [] }, 'the remaining Tweaks rows stay saved as hidden');
 
-    // Hide Path, Sources and the derived Aspect ratio too. File URL and File
-    // name keep working while their source rows are hidden.
-    await page.click('.mtm-meta-panel input[data-mtm-meta-field="path"]');
-    await page.click('.mtm-meta-panel input[data-mtm-meta-field="aspect-ratio"]');
+    // Switch Folder on and File size and Sources off.
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="folder"]');
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-size"]');
     await page.click('.mtm-meta-panel input[data-mtm-meta-field="sources"]');
     await page.waitForFunction(() => document.querySelector('input[data-mtm-meta-field="sources"]').checked === false, null, { timeout: 5000 });
     const several = await readDetail(page);
-    assert.deepEqual(several.meta.visibleLabels, ['Image ID', 'File URL', 'Folder', 'File name', 'Type', 'Resolution', 'Orientation', 'Megapixels'], 'each field toggles on its own');
-    assert.equal(several.meta.derived['File name'], 'pic.png', 'File name still has its value while Path is hidden');
+    assert.deepEqual(several.meta.visibleLabels, ['Image ID', 'File URL', 'Path', 'Folder', 'Type', 'Resolution'], 'each field toggles on its own');
+    assert.equal(several.meta.rows.find((row) => row.label === 'File size').display, 'none', 'a hidden row takes no space');
+    assert.equal(several.meta.derived['File name'], 'pic.png', 'File name still has its value while its switch is off');
     assert.equal(several.meta.menuCount, 1, 'toggling does not duplicate the panel');
-    assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '["aspect-ratio","file-size","path","sources"]', 'the hidden list is saved sorted');
+    assert.deepEqual(await readPrefs(), { hidden: ['aspect-ratio', 'file-name', 'file-size', 'megapixels', 'orientation', 'sources'], order: [] }, 'the hidden list is saved sorted with the order unchanged');
 
-    // Reload: the hidden fields stay hidden and their switches stay off.
+    // Reload: the choices stick and the reopened panel shows them.
     await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
     await waitForDetail(page);
     await page.waitForFunction(() => !!document.querySelector('.mtm-meta-gear'), null, { timeout: 5000 });
     const reloaded = await readDetail(page);
-    assert.deepEqual(reloaded.meta.visibleLabels, ['Image ID', 'File URL', 'Folder', 'File name', 'Type', 'Resolution', 'Orientation', 'Megapixels'], 'hidden fields stay hidden after a reload');
+    assert.deepEqual(reloaded.meta.visibleLabels, ['Image ID', 'File URL', 'Path', 'Folder', 'Type', 'Resolution'], 'field choices survive a reload');
     assert.equal(reloaded.meta.gear.expanded, 'false', 'the panel starts closed after a reload');
     await page.click('.mtm-meta-gear');
     const reopened = await readDetail(page);
-    assert.deepEqual(reopened.meta.menu.checked, [true, true, false, true, true, true, true, true, false, true, false, false], 'the reopened panel shows which fields are hidden');
+    assert.deepEqual(reopened.meta.menu.checked, [true, true, true, true, false, false, true, true, false, false, false, false], 'the reopened panel shows which fields are on');
 
-    // Switch everything back on from the panel: the default (nothing
-    // hidden) is restored and saved as an empty list.
-    await page.click('.mtm-meta-panel input[data-mtm-meta-field="path"]');
-    await page.click('.mtm-meta-panel input[data-mtm-meta-field="aspect-ratio"]');
-    await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-size"]');
-    await page.click('.mtm-meta-panel input[data-mtm-meta-field="sources"]');
-    await page.waitForFunction(() => document.querySelector('input[data-mtm-meta-field="sources"]').checked === true, null, { timeout: 5000 });
+    // Switch everything on from the panel: nothing is hidden and the saved
+    // list is empty (the order is kept as it was).
+    for (const key of ['file-size', 'sources', 'file-name', 'orientation', 'aspect-ratio', 'megapixels']) {
+      await page.click('.mtm-meta-panel input[data-mtm-meta-field="' + key + '"]');
+    }
+    await page.waitForFunction(() => document.querySelectorAll('.mtm-meta-panel input[data-mtm-meta-field]:not(:checked)').length === 0, null, { timeout: 5000 });
     const shown = await readDetail(page);
     assert.deepEqual(shown.meta.visibleLabels, shown.meta.labels, 'all fields are visible again');
     assert.equal(shown.meta.menu.checked.every(Boolean), true);
-    assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '[]', 'showing every field stores an empty hidden list');
+    assert.deepEqual(await readPrefs(), { hidden: [], order: [] }, 'showing every field stores an empty hidden list');
     await page.keyboard.press('Escape');
-    assert.equal((await readDetail(page)).meta.menu.hidden, true);
+    const closed = await readDetail(page);
+    assert.equal(closed.meta.menu.hidden, true);
+    assert.equal(closed.meta.focus, 'mtm-meta-gear', 'focus returns to the gear');
+    await clearMetaPrefs(page);
   });
 
   await t.test('follows hidden-field changes and row swaps from elsewhere', async () => {
-    const HIDDEN_KEY = 'monbooru-tweaks.detail-hidden-meta';
+    await clearMetaPrefs(page);
     await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
     await waitForDetail(page);
     await page.waitForFunction(() => !!document.querySelector('.mtm-meta-gear'), null, { timeout: 5000 });
-    await page.evaluate((key) => {
-      localStorage.removeItem(key);
-      window.dispatchEvent(new StorageEvent('storage', { key, newValue: null }));
-    }, HIDDEN_KEY);
-    await page.waitForFunction(() => document.querySelectorAll('.meta-table tr.mtm-meta-hidden').length === 0, null, { timeout: 5000 });
 
-    // A hidden list saved by another tab (localStorage fallback path).
+    // A fresh profile shows the stock rows only.
+    const fresh = await readDetail(page);
+    assert.deepEqual(fresh.meta.visibleLabels, FIXTURE_STOCK_LABELS);
+    assert.deepEqual(fresh.meta.menu.checked, FIXTURE_DEFAULT_CHECKED);
+
+    // Preferences saved by another tab (localStorage fallback path) are a
+    // complete choice, so only the rows on the hidden list are hidden.
     await page.evaluate((key) => {
-      const value = JSON.stringify(['resolution', 'aspect-ratio']);
+      const value = JSON.stringify({ hidden: ['resolution', 'aspect-ratio', 'path'], order: [] });
       localStorage.setItem(key, value);
       window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }));
-    }, HIDDEN_KEY);
-    await page.waitForFunction(() => document.querySelector('.mtm-meta-panel input[data-mtm-meta-field="aspect-ratio"]').checked === false, null, { timeout: 5000 });
+    }, META_PREFS_KEY);
+    await page.waitForFunction(() => document.querySelector('.mtm-meta-panel input[data-mtm-meta-field="resolution"]').checked === false, null, { timeout: 5000 });
     const external = await readDetail(page);
-    assert.deepEqual(external.meta.labels.filter((label) => !external.meta.visibleLabels.includes(label)), ['Resolution', 'Aspect ratio'], 'a hidden list from elsewhere hides exactly those fields');
-    assert.equal(external.meta.rows.find((row) => row.label === 'Megapixels').hidden, false, 'a derived row is its own field');
+    assert.deepEqual(external.meta.labels.filter((label) => !external.meta.visibleLabels.includes(label)), ['Path', 'Resolution', 'Aspect ratio'], 'preferences from elsewhere hide exactly those fields');
+    assert.equal(external.meta.rows.find((row) => row.label === 'Megapixels').hidden, false, 'a derived row not on the hidden list shows');
+    assert.equal(external.meta.rows.find((row) => row.label === 'File URL').hidden, false, 'the other Tweaks rows follow the explicit list too');
 
-    // A monbooru-tweaks:changed event carrying the list applies it too.
+    // A monbooru-tweaks:changed event carrying preferences applies them too.
     await page.evaluate(() => {
-      window.dispatchEvent(new CustomEvent('monbooru-tweaks:changed', { detail: { detailHiddenMeta: ['image-id'] } }));
+      window.dispatchEvent(new CustomEvent('monbooru-tweaks:changed', { detail: { detailMetaPrefs: { hidden: ['image-id'], order: [] } } }));
     });
     await page.waitForFunction(() => document.querySelector('.mtm-meta-panel input[data-mtm-meta-field="image-id"]').checked === false, null, { timeout: 5000 });
     const changed = await readDetail(page);
     assert.deepEqual(changed.meta.labels.filter((label) => !changed.meta.visibleLabels.includes(label)), ['Image ID']);
 
-    // Clearing the stored list shows every field again.
+    // Clearing the stored preferences puts the stock-on / Tweaks-off
+    // defaults back.
     await page.evaluate((key) => {
       localStorage.removeItem(key);
       window.dispatchEvent(new StorageEvent('storage', { key, newValue: null }));
-    }, HIDDEN_KEY);
-    await page.waitForFunction(() => document.querySelectorAll('.meta-table tr.mtm-meta-hidden').length === 0, null, { timeout: 5000 });
+    }, META_PREFS_KEY);
+    await page.waitForFunction(() => document.querySelector('.mtm-meta-panel input[data-mtm-meta-field="image-id"]').checked === true, null, { timeout: 5000 });
     const cleared = await readDetail(page);
-    assert.equal(cleared.meta.menu.checked.every(Boolean), true, 'clearing the list switches every field back on');
-    assert.deepEqual(cleared.meta.visibleLabels, cleared.meta.labels);
+    assert.deepEqual(cleared.meta.menu.checked, FIXTURE_DEFAULT_CHECKED, 'clearing the preferences restores the defaults');
+    assert.deepEqual(cleared.meta.visibleLabels, FIXTURE_STOCK_LABELS);
+
+    // An older release's hidden list arriving from another tab keeps its
+    // rows hidden and leaves the newer Tweaks rows at their default.
+    await page.evaluate(([legacyKey, value]) => {
+      localStorage.setItem(legacyKey, value);
+      window.dispatchEvent(new StorageEvent('storage', { key: legacyKey, newValue: value }));
+    }, [META_LEGACY_KEY, '["resolution"]']);
+    await page.waitForFunction(() => document.querySelector('.mtm-meta-panel input[data-mtm-meta-field="resolution"]').checked === false, null, { timeout: 5000 });
+    const legacy = await readDetail(page);
+    assert.deepEqual(legacy.meta.visibleLabels, ['Image ID', 'Path', 'Type', 'File size', 'Sources'], 'an old hidden list keeps its row hidden plus the Tweaks rows');
+    assert.equal(legacy.meta.ordered, false);
+
+    // Remove the legacy key and put the defaults back.
+    await page.evaluate(([prefsKey, legacyKey]) => {
+      localStorage.removeItem(prefsKey);
+      localStorage.removeItem(legacyKey);
+      window.dispatchEvent(new StorageEvent('storage', { key: prefsKey, newValue: null }));
+    }, [META_PREFS_KEY, META_LEGACY_KEY]);
+    await page.waitForFunction((want) => document.querySelector('.mtm-meta-panel input[data-mtm-meta-field="resolution"]').checked === true && document.querySelectorAll('.meta-table tr.mtm-meta-hidden').length === want, DEFAULT_HIDDEN_META.length, { timeout: 5000 });
 
     // A plugin row arriving later gets its own switch, on by default.
     await page.evaluate(() => {
@@ -2443,7 +2588,10 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
       const row = document.getElementById('injected-rating');
       return !!(row && row.classList.contains('mtm-meta-hidden'));
     }, null, { timeout: 5000 });
-    assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '["rating"]');
+    assert.deepEqual(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), META_PREFS_KEY), {
+      hidden: ['aspect-ratio', 'file-name', 'file-url', 'folder', 'megapixels', 'orientation', 'rating'],
+      order: []
+    }, 'hiding a plugin row adds it to the saved hidden list beside the defaults');
     await page.evaluate(() => {
       const row = document.getElementById('injected-rating');
       if (row) row.remove();
@@ -2451,7 +2599,7 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     await page.waitForFunction(() => !Array.from(document.querySelectorAll('.mtm-meta-title')).some((el) => el.textContent === 'Rating'), null, { timeout: 5000 });
     const removed = await readDetail(page);
     assert.equal(removed.meta.menu.labels.includes('Rating'), false, 'the switch disappears with its row');
-    assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '["rating"]', 'the saved choice stays for the row to return');
+    assert.equal(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).hidden.includes('rating'), META_PREFS_KEY), true, 'the saved choice stays for the row to return');
     await page.evaluate(() => {
       const tbody = document.querySelector('.detail-meta-content > table.meta-table tbody');
       const again = document.createElement('tr');
@@ -2472,8 +2620,12 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
       if (row) row.remove();
       localStorage.removeItem(key);
       window.dispatchEvent(new StorageEvent('storage', { key, newValue: null }));
-    }, HIDDEN_KEY);
-    await page.waitForFunction(() => document.querySelectorAll('.meta-table tr.mtm-meta-hidden').length === 0, null, { timeout: 5000 });
+    }, META_PREFS_KEY);
+    await page.waitForFunction((want) => {
+      const menu = document.querySelector('.mtm-meta-panel');
+      return !!menu && !Array.from(menu.querySelectorAll('.mtm-meta-title')).some((el) => el.textContent === 'Rating') &&
+        document.querySelectorAll('.meta-table tr.mtm-meta-hidden').length === want;
+    }, DEFAULT_HIDDEN_META.length, { timeout: 5000 });
 
     // The derived rows follow Resolution when it changes or disappears.
     const swapResolution = (html) => page.evaluate((markup) => {
@@ -2511,7 +2663,7 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     assert.equal(hd.meta.derived['Megapixels'], '2.07 MP', 'Megapixels follows the new Resolution');
     assert.deepEqual(hd.meta.labels.slice(hd.meta.labels.indexOf('Resolution'), hd.meta.labels.indexOf('Resolution') + 4), ['Resolution', 'Orientation', 'Aspect ratio', 'Megapixels'], 'the derived rows sit right under Resolution again');
     assert.equal(hd.meta.menu.labels.includes('Orientation') && hd.meta.menu.labels.includes('Aspect ratio') && hd.meta.menu.labels.includes('Megapixels'), true, 'the switches return with the rows');
-    assert.equal(hd.meta.menu.items.find((item) => item.title === 'Orientation').checked, true);
+    assert.equal(hd.meta.menu.items.find((item) => item.title === 'Orientation').checked, false, 'the re-added derived rows start hidden like the other Tweaks rows');
 
     // Tall and square pictures get their own Orientation while the numbers
     // keep coming from Resolution.
@@ -2563,6 +2715,194 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     assert.equal(noId.meta.labels.includes('File URL'), false, 'File URL goes away with Image ID');
     assert.equal(noId.meta.derived['File name'], 'pic.png', 'the other derived rows stay');
     assert.equal(noId.meta.derived['Orientation'], 'Square');
+    await clearMetaPrefs(page);
+  });
+
+  await t.test('carries an older hidden-field list into the new preferences on load', async () => {
+    await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
+    await waitForDetail(page);
+    await page.evaluate(([prefsKey, legacyKey]) => {
+      localStorage.removeItem(prefsKey);
+      localStorage.setItem(legacyKey, JSON.stringify(['resolution']));
+    }, [META_PREFS_KEY, META_LEGACY_KEY]);
+    await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
+    await waitForDetail(page);
+    await page.waitForFunction(() => !!document.querySelector('.mtm-meta-gear'), null, { timeout: 5000 });
+    const migrated = await readDetail(page);
+    assert.deepEqual(migrated.meta.visibleLabels, ['Image ID', 'Path', 'Type', 'File size', 'Sources'], 'the old hidden row stays hidden, the Tweaks rows keep their default and stock rows stay on');
+    assert.equal(migrated.meta.ordered, false);
+    await page.click('.mtm-meta-gear');
+    const panel = await readDetail(page);
+    assert.deepEqual(panel.meta.menu.checked, [true, true, true, false, true, true, false, false, false, false, false, false], 'the switches show the migrated choices');
+    // The first change saves the merged preferences under the new key.
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-url"]');
+    await page.waitForFunction((key) => {
+      const raw = localStorage.getItem(key);
+      return !!raw && JSON.parse(raw).hidden.indexOf('file-url') < 0;
+    }, META_PREFS_KEY, { timeout: 5000 });
+    assert.deepEqual(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), META_PREFS_KEY), {
+      hidden: ['aspect-ratio', 'file-name', 'folder', 'megapixels', 'orientation', 'resolution'],
+      order: []
+    }, 'the migrated list is saved into the new preferences on the first change');
+    await page.keyboard.press('Escape');
+
+    // When both keys exist the new preferences win.
+    await page.evaluate(([prefsKey, legacyKey]) => {
+      localStorage.setItem(prefsKey, JSON.stringify({ hidden: [], order: [] }));
+      localStorage.setItem(legacyKey, JSON.stringify(['image-id']));
+    }, [META_PREFS_KEY, META_LEGACY_KEY]);
+    await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
+    await waitForDetail(page);
+    await page.waitForFunction(() => !!document.querySelector('.mtm-meta-gear'), null, { timeout: 5000 });
+    const both = await readDetail(page);
+    assert.deepEqual(both.meta.visibleLabels, both.meta.labels, 'the new preferences take precedence over an old hidden list');
+    assert.equal(both.meta.rows.some((row) => row.hidden), false);
+    await clearMetaPrefs(page);
+  });
+
+  await t.test('reorders metadata fields from the reorder button beside the gear', async () => {
+    await clearMetaPrefs(page);
+    await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
+    await waitForDetail(page);
+    await page.waitForFunction(() => !!document.querySelector('.mtm-meta-reorder'), null, { timeout: 5000 });
+    const readPrefs = () => page.evaluate((key) => {
+      const raw = localStorage.getItem(key);
+      return raw === null ? null : JSON.parse(raw);
+    }, META_PREFS_KEY);
+
+    // Opening the gear first and then the reorder button switches the same
+    // popover into reorder mode instead of opening a second one.
+    await page.click('.mtm-meta-gear');
+    const fieldsOpen = await readDetail(page);
+    assert.equal(fieldsOpen.meta.menu.hidden, false);
+    assert.equal(fieldsOpen.meta.menu.mode, 'fields');
+    await page.click('.mtm-meta-reorder');
+    const orderOpen = await readDetail(page);
+    assert.equal(orderOpen.meta.menuCount, 1, 'the same popover is reused');
+    assert.equal(orderOpen.meta.menu.hidden, false);
+    assert.equal(orderOpen.meta.menu.mode, 'order');
+    assert.equal(orderOpen.meta.menu.groupTitle, 'Reorder fields');
+    assert.equal(orderOpen.meta.gear.expanded, 'false', 'the gear is no longer marked open');
+    assert.equal(orderOpen.meta.reorder.expanded, 'true');
+    assert.equal(orderOpen.meta.reorder.open, true);
+    assert.equal(orderOpen.meta.detailsOpen, true, 'clicking the reorder button does not fold the card');
+    assert.deepEqual(orderOpen.meta.menu.orderKeys, FIXTURE_CARD_KEYS, 'the reorder list starts in the card order and includes hidden fields');
+    assert.deepEqual(orderOpen.meta.menu.orderLabels, FIXTURE_CARD_LABELS);
+    assert.equal(orderOpen.meta.menu.order.every((row) => row.draggable === 'true' && row.grip), true, 'every row has a grip and can be dragged');
+    assert.deepEqual(orderOpen.meta.menu.order.map((row) => row.hidden), [false, true, false, true, true, false, false, true, true, true, false, false], 'hidden fields are listed (dimmed) too');
+    assert.equal(orderOpen.meta.menu.order[0].upDisabled, true, 'the first row cannot move up');
+    assert.equal(orderOpen.meta.menu.order[0].downDisabled, false);
+    assert.equal(orderOpen.meta.menu.order[orderOpen.meta.menu.order.length - 1].downDisabled, true, 'the last row cannot move down');
+    assert.equal(orderOpen.meta.menu.order[1].upLabel, 'Move File URL up');
+    assert.equal(orderOpen.meta.menu.order[1].downLabel, 'Move File URL down');
+    assert.equal(orderOpen.meta.menu.reset, null, 'Reset order only appears once an order is set');
+    assert.ok(orderOpen.meta.menu.rect.left >= -0.5 && orderOpen.meta.menu.rect.right <= orderOpen.viewportWidth + 0.5, 'the reorder list stays inside the viewport');
+    assert.ok(orderOpen.meta.menu.rect.bottom <= orderOpen.viewportHeight + 0.5, 'the reorder list fits inside the viewport height');
+    assert.equal(orderOpen.meta.ordered, false);
+    assert.equal(await readPrefs(), null, 'opening the reorder list does not save an order');
+
+    // Move Image ID down one place with the arrow button.
+    await page.click('.mtm-meta-order-row[data-mtm-meta-field="image-id"] button[data-mtm-meta-move="down"]');
+    await page.waitForFunction(() => {
+      const content = document.querySelector('.detail-meta-content');
+      return !!(content && content.classList.contains('mtm-meta-ordered'));
+    }, null, { timeout: 5000 });
+    const moved = await readDetail(page);
+    const expectedKeys = ['file-url', 'image-id', 'path', 'folder', 'file-name', 'type', 'resolution', 'orientation', 'aspect-ratio', 'megapixels', 'file-size', 'sources'];
+    assert.deepEqual(moved.meta.menu.orderKeys, expectedKeys, 'the reorder list follows the new order');
+    assert.deepEqual(moved.meta.labels, ['File URL', 'Image ID', 'Path', 'Folder', 'File name', 'Type', 'Resolution', 'Orientation', 'Aspect ratio', 'Megapixels', 'File size', 'Sources'], 'the card rows take the new order');
+    assert.equal(moved.meta.ordered, true);
+    assert.equal(moved.meta.merged, true, 'all rows are shown in one table');
+    assert.deepEqual(moved.meta.visibleLabels, ['Image ID', 'Path', 'Type', 'Resolution', 'File size', 'Sources'], 'hidden fields stay hidden in the new order');
+    assert.equal(moved.meta.menu.reset, 'Reset order', 'Reset order appears once an order is set');
+    assert.deepEqual(await readPrefs(), { hidden: DEFAULT_HIDDEN_META, order: expectedKeys }, 'the order and hidden list are saved together');
+    assert.equal(moved.meta.focus, 'image-id', 'focus stays on the moved row\'s button');
+
+    // Escape closes the list and returns focus to the reorder button.
+    await page.keyboard.press('Escape');
+    const closed = await readDetail(page);
+    assert.equal(closed.meta.menu.hidden, true);
+    assert.equal(closed.meta.reorder.expanded, 'false');
+    assert.equal(closed.meta.focus, 'mtm-meta-reorder', 'Escape returns focus to the reorder button');
+    assert.equal(closed.meta.detailsOpen, true, 'the card stays open');
+
+    // Reopen: the saved order is in the list. Clicking the gear switches the
+    // open popover back to the switch list, which keeps its own grouping.
+    await page.click('.mtm-meta-reorder');
+    const reopened = await readDetail(page);
+    assert.equal(reopened.meta.menu.mode, 'order');
+    assert.deepEqual(reopened.meta.menu.orderKeys, expectedKeys, 'the reopened reorder list keeps the saved order');
+    await page.click('.mtm-meta-gear');
+    const back = await readDetail(page);
+    assert.equal(back.meta.menu.hidden, false);
+    assert.equal(back.meta.menu.mode, 'fields');
+    assert.equal(back.meta.gear.expanded, 'true');
+    assert.equal(back.meta.reorder.expanded, 'false');
+    assert.deepEqual(back.meta.menu.labels, FIXTURE_MENU_LABELS, 'the switch list keeps the stock-then-Tweaks grouping regardless of the card order');
+    assert.deepEqual(back.meta.menu.checked, FIXTURE_DEFAULT_CHECKED, 'the switches still reflect the hidden defaults');
+    assert.equal(back.meta.menu.dividerCount, 1);
+    await page.click('.mtm-meta-reorder');
+    assert.equal((await readDetail(page)).meta.menu.mode, 'order');
+    await page.click('.mtm-meta-reorder');
+    const shut = await readDetail(page);
+    assert.equal(shut.meta.menu.hidden, true, 'clicking the reorder button while its list is open closes it');
+    assert.equal(shut.meta.reorder.expanded, 'false');
+    assert.equal(shut.meta.detailsOpen, true);
+
+    // Drag Sources above Image ID (dropping on the top half of the row).
+    await page.click('.mtm-meta-reorder');
+    await page.waitForFunction(() => !!document.querySelector('.mtm-meta-order-row[data-mtm-meta-field="sources"]'), null, { timeout: 5000 });
+    await page.evaluate(() => {
+      const menu = document.querySelector('.mtm-meta-panel');
+      const dragRow = menu.querySelector('.mtm-meta-order-row[data-mtm-meta-field="sources"]');
+      const targetRow = menu.querySelector('.mtm-meta-order-row[data-mtm-meta-field="image-id"]');
+      const dt = new DataTransfer();
+      const box = targetRow.getBoundingClientRect();
+      const fire = (el, type, extra) => el.dispatchEvent(new DragEvent(type, Object.assign({ bubbles: true, cancelable: true, dataTransfer: dt }, extra || {})));
+      fire(dragRow, 'dragstart');
+      fire(targetRow, 'dragover', { clientY: box.top + 1 });
+      fire(targetRow, 'drop', { clientY: box.top + 1 });
+      fire(dragRow, 'dragend');
+    });
+    await page.waitForFunction(() => {
+      const first = document.querySelector('.detail-meta-content .meta-table tr');
+      const th = first ? first.querySelector(':scope > th') : null;
+      return !!(th && th.textContent.trim() === 'File URL' && document.querySelector('.mtm-meta-ordered'));
+    }, null, { timeout: 5000 });
+    const dragged = await readDetail(page);
+    assert.deepEqual(dragged.meta.menu.orderKeys.slice(0, 3), ['file-url', 'sources', 'image-id'], 'dropping Sources above Image ID moves it there');
+    assert.equal(dragged.meta.labels[1], 'Sources', 'the card puts Sources above Image ID');
+    assert.equal(dragged.meta.visibleLabels[0], 'Sources', 'Sources is now the first visible row');
+    assert.equal(dragged.meta.ordered, true);
+    assert.equal(dragged.meta.merged, true);
+
+    // Reload: the saved order is applied straight away.
+    await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
+    await waitForDetail(page);
+    await page.waitForFunction(() => !!document.querySelector('.mtm-meta-reorder'), null, { timeout: 5000 });
+    const reloaded = await readDetail(page);
+    assert.equal(reloaded.meta.ordered, true, 'a saved order is applied on load');
+    assert.equal(reloaded.meta.merged, true);
+    assert.equal(reloaded.meta.labels[1], 'Sources');
+    await page.click('.mtm-meta-reorder');
+    const list = await readDetail(page);
+    assert.deepEqual(list.meta.menu.orderKeys.slice(0, 3), ['file-url', 'sources', 'image-id']);
+    assert.equal(list.meta.menu.reset, 'Reset order');
+
+    // Reset order puts Monbooru's own order back and keeps the panel open.
+    await page.click('.mtm-meta-reset');
+    await page.waitForFunction(() => !document.querySelector('.detail-meta-content').classList.contains('mtm-meta-ordered'), null, { timeout: 5000 });
+    const reset = await readDetail(page);
+    assert.deepEqual(reset.meta.labels, FIXTURE_CARD_LABELS, 'Reset order restores the natural card order');
+    assert.equal(reset.meta.ordered, false);
+    assert.equal(reset.meta.merged, false);
+    assert.deepEqual(reset.meta.menu.orderKeys, FIXTURE_CARD_KEYS, 'the reorder list is back in the natural order');
+    assert.equal(reset.meta.menu.reset, null, 'Reset order disappears once the order is natural');
+    assert.equal(reset.meta.menu.hidden, false, 'the panel stays open after Reset order');
+    assert.deepEqual(await readPrefs(), { hidden: DEFAULT_HIDDEN_META, order: [] }, 'Reset order saves an empty order');
+    await page.keyboard.press('Escape');
+    assert.equal((await readDetail(page)).meta.focus, 'mtm-meta-reorder');
+    await clearMetaPrefs(page);
   });
 
   await t.test('keeps the right-column stack inside a phone viewport', async () => {

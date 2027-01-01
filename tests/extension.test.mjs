@@ -958,6 +958,15 @@ test('unpacked add-on lays out an image detail page and adds the Folder link', {
     assert.equal(state.rowQ, 'folder:"cats/2024 Summer"', 'the Folder link uses Monbooru folder search');
     assert.equal(state.pathCopy, 'C:/Gallery/cats/2024 Summer/pic.png', 'the existing Path copy button is unchanged');
 
+    // The Folder row is a Tweaks row and starts hidden; switch it on from
+    // the gear panel before clicking its link.
+    await page.click('.mtm-meta-gear');
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="folder"]');
+    await page.waitForFunction(() => {
+      const row = document.querySelector('tr.mtm-detail-folder-row');
+      return !!(row && !row.classList.contains('mtm-meta-hidden') && getComputedStyle(row).display !== 'none');
+    }, null, { timeout: 10000 });
+    await page.keyboard.press('Escape');
     await Promise.all([
       page.waitForURL((url) => url.pathname === '/' && url.searchParams.has('q'), { timeout: 10000 }),
       page.click('.mtm-detail-folder-link')
@@ -974,6 +983,9 @@ test('unpacked add-on lays out an image detail page and adds the Folder link', {
     popup.on('pageerror', (error) => errors.push('popup: ' + String(error)));
     await popup.goto('chrome-extension://' + extensionId + '/src/popup.html', { waitUntil: 'load' });
     await popup.waitForTimeout(300);
+    // Drop the choice made above so the metadata test below starts fresh.
+    await popup.evaluate(() => new Promise((resolve) => chrome.storage.sync.remove('detailMetaPrefs', resolve)));
+    await page.evaluate(() => localStorage.removeItem('monbooru-tweaks.detail-meta-prefs'));
     await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
     await page.waitForFunction(() => !!document.querySelector('.mtm-detail-more'), null, { timeout: 10000 });
     await page.waitForTimeout(200);
@@ -1010,8 +1022,8 @@ test('unpacked add-on lays out an image detail page and adds the Folder link', {
     assert.equal(detailOn.relocated, true, 'the relocated body class is back');
     assert.ok(detailOn.mainChildren.every((child) => !child.includes('detail-commentary') && !child.includes('tag-editor-section') && !child.includes('detail-danger-zone')), 'the controls leave the main column again');
 
-    // The Metadata card's gear lists every row behind a switch and saves the
-    // hidden fields to chrome.storage.sync.
+    // The Metadata card's gear lists the stock rows first, a divider, then the
+    // Tweaks rows (off by default), and saves choices to chrome.storage.sync.
     await page.click('.mtm-meta-gear');
     await page.waitForFunction(() => {
       const menu = document.querySelector('.mtm-meta-panel');
@@ -1019,32 +1031,85 @@ test('unpacked add-on lays out an image detail page and adds the Folder link', {
     }, null, { timeout: 10000 });
     const metaFields = await page.evaluate(() => {
       const link = document.querySelector('tr[data-mtm-meta-derived="file-url"] a');
+      const panel = document.querySelector('.mtm-meta-panel');
+      const divider = panel ? panel.querySelector('.mtm-meta-divider') : null;
+      const titleOf = (el) => {
+        const title = el ? el.querySelector('.mtm-meta-title') : null;
+        return title ? title.textContent : null;
+      };
       return {
         labels: Array.from(document.querySelectorAll('.mtm-meta-panel .mtm-meta-title')).map((el) => el.textContent),
         checked: Array.from(document.querySelectorAll('.mtm-meta-panel input[data-mtm-meta-field]')).map((el) => el.checked),
         derived: Array.from(document.querySelectorAll('.mtm-meta-derived-value')).map((el) => el.textContent.trim()),
-        fileUrl: link ? link.getAttribute('href') : null
+        fileUrl: link ? link.getAttribute('href') : null,
+        dividerBefore: titleOf(divider ? divider.previousElementSibling : null),
+        dividerAfter: titleOf(divider ? divider.nextElementSibling : null),
+        hiddenRows: Array.from(document.querySelectorAll('.meta-table tr.mtm-meta-hidden')).map((tr) => tr.querySelector(':scope > th').textContent.trim()),
+        visibleLabels: Array.from(document.querySelectorAll('.meta-table tr'))
+          .filter((tr) => tr.querySelector(':scope > th') && !tr.classList.contains('mtm-meta-hidden'))
+          .map((tr) => tr.querySelector(':scope > th').textContent.trim())
       };
     });
-    assert.deepEqual(metaFields.labels, ['Image ID', 'File URL', 'Path', 'Folder', 'File name'], 'the gear panel lists every metadata row plus the derived rows');
-    assert.deepEqual(metaFields.checked, [true, true, true, true, true], 'every field is shown by default');
+    assert.deepEqual(metaFields.labels, ['Image ID', 'Path', 'File URL', 'Folder', 'File name'], 'the gear panel lists the stock rows first and the Tweaks rows below the divider');
+    assert.equal(metaFields.dividerBefore, 'Path', 'the divider sits after the last stock row');
+    assert.equal(metaFields.dividerAfter, 'File URL', 'the divider sits before the first Tweaks row');
+    assert.deepEqual(metaFields.checked, [true, true, false, false, false], 'stock rows start on and Tweaks rows start off');
+    assert.deepEqual(metaFields.hiddenRows, ['File URL', 'Folder', 'File name'], 'Tweaks rows start hidden in the card');
+    assert.deepEqual(metaFields.visibleLabels, ['Image ID', 'Path'], 'only the stock rows show out of the box');
     assert.deepEqual(metaFields.derived, [fixture.url + 'images/1/file', 'pic.png'], 'File URL comes from Image ID and File name from Path when there is no Resolution row');
     assert.equal(metaFields.fileUrl, fixture.url + 'images/1/file', 'File URL links to the original file');
+
+    // Switch File name on: its row shows and the prefs are saved beside the
+    // default hidden list.
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-name"]');
+    await page.waitForFunction(() => {
+      const row = document.querySelector('tr[data-mtm-meta-derived="file-name"]');
+      return !!(row && !row.classList.contains('mtm-meta-hidden') && getComputedStyle(row).display !== 'none');
+    }, null, { timeout: 10000 });
+    const SHOWN_FILE_NAME = { hidden: ['aspect-ratio', 'file-url', 'folder', 'megapixels', 'orientation'], order: [] };
+    await popup.waitForFunction((want) => new Promise((resolve) => chrome.storage.sync.get('detailMetaPrefs', (data) => resolve(JSON.stringify(data.detailMetaPrefs) === JSON.stringify(want)))), SHOWN_FILE_NAME, { timeout: 10000 });
+    const storedPrefs = await popup.evaluate(() => new Promise((resolve) => chrome.storage.sync.get('detailMetaPrefs', (data) => resolve(data.detailMetaPrefs))));
+    assert.deepEqual(storedPrefs, SHOWN_FILE_NAME, 'showing a metadata field is saved in extension storage');
+
+    // Switch it off again: the row hides and the default hidden list is back.
     await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-name"]');
     await page.waitForFunction(() => {
       const row = document.querySelector('tr[data-mtm-meta-derived="file-name"]');
       return !!(row && row.classList.contains('mtm-meta-hidden') && getComputedStyle(row).display === 'none');
     }, null, { timeout: 10000 });
-    await popup.waitForFunction(() => new Promise((resolve) => chrome.storage.sync.get('detailHiddenMeta', (data) => resolve(JSON.stringify(data.detailHiddenMeta) === '["file-name"]'))), null, { timeout: 10000 });
-    const storedHidden = await popup.evaluate(() => new Promise((resolve) => chrome.storage.sync.get('detailHiddenMeta', (data) => resolve(data.detailHiddenMeta))));
-    assert.deepEqual(storedHidden, ['file-name'], 'hiding a metadata field is saved in extension storage');
-    await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-name"]');
-    await page.waitForFunction(() => document.querySelectorAll('tr.mtm-meta-hidden').length === 0, null, { timeout: 10000 });
-    await popup.waitForFunction(() => new Promise((resolve) => chrome.storage.sync.get('detailHiddenMeta', (data) => resolve(JSON.stringify(data.detailHiddenMeta) === '[]'))), null, { timeout: 10000 });
-    const clearedHidden = await popup.evaluate(() => new Promise((resolve) => chrome.storage.sync.get('detailHiddenMeta', (data) => resolve(data.detailHiddenMeta))));
-    assert.deepEqual(clearedHidden, [], 'showing every field again stores an empty hidden list');
+    const DEFAULT_PREFS = { hidden: ['aspect-ratio', 'file-name', 'file-url', 'folder', 'megapixels', 'orientation'], order: [] };
+    await popup.waitForFunction((want) => new Promise((resolve) => chrome.storage.sync.get('detailMetaPrefs', (data) => resolve(JSON.stringify(data.detailMetaPrefs) === JSON.stringify(want)))), DEFAULT_PREFS, { timeout: 10000 });
+
+    // The reorder button beside the gear switches the same popover to the
+    // reorder list; moving File URL up reorders the card and is saved.
+    await page.click('.mtm-meta-reorder');
+    await page.waitForFunction(() => {
+      const menu = document.querySelector('.mtm-meta-panel');
+      return !!(menu && !menu.hidden && menu.getAttribute('data-mtm-meta-mode') === 'order');
+    }, null, { timeout: 10000 });
+    const orderKeys = await page.evaluate(() => Array.from(document.querySelectorAll('.mtm-meta-order-row')).map((row) => row.getAttribute('data-mtm-meta-field')));
+    assert.deepEqual(orderKeys, ['image-id', 'file-url', 'path', 'folder', 'file-name'], 'the reorder list lists every field in card order, hidden ones included');
+    await page.click('.mtm-meta-order-row[data-mtm-meta-field="file-url"] button[data-mtm-meta-move="up"]');
+    await page.waitForFunction(() => {
+      const first = document.querySelector('.detail-meta-content .meta-table tr');
+      const th = first ? first.querySelector(':scope > th') : null;
+      return !!(th && th.textContent.trim() === 'File URL');
+    }, null, { timeout: 10000 });
+    const ORDERED_PREFS = { hidden: DEFAULT_PREFS.hidden, order: ['file-url', 'image-id', 'path', 'folder', 'file-name'] };
+    await popup.waitForFunction((want) => new Promise((resolve) => chrome.storage.sync.get('detailMetaPrefs', (data) => resolve(JSON.stringify(data.detailMetaPrefs) === JSON.stringify(want)))), ORDERED_PREFS, { timeout: 10000 });
+    const storedOrder = await popup.evaluate(() => new Promise((resolve) => chrome.storage.sync.get('detailMetaPrefs', (data) => resolve(data.detailMetaPrefs))));
+    assert.deepEqual(storedOrder.order, ['file-url', 'image-id', 'path', 'folder', 'file-name'], 'the field order is saved in extension storage');
+
+    // Reset order puts the natural card order back; Escape closes the panel.
+    await page.click('.mtm-meta-reset');
+    await page.waitForFunction(() => {
+      const content = document.querySelector('.detail-meta-content');
+      return !!(content && !content.classList.contains('mtm-meta-ordered') && !document.querySelector('.mtm-meta-reset'));
+    }, null, { timeout: 10000 });
     await page.keyboard.press('Escape');
-    assert.equal(await page.evaluate(() => document.querySelector('.mtm-meta-panel').hidden), true, 'Escape closes the gear panel without folding the card');
+    assert.equal(await page.evaluate(() => document.querySelector('.mtm-meta-panel').hidden), true, 'Escape closes the field panel without folding the card');
+    await popup.evaluate(() => new Promise((resolve) => chrome.storage.sync.remove('detailMetaPrefs', resolve)));
+    await page.evaluate(() => localStorage.removeItem('monbooru-tweaks.detail-meta-prefs'));
     await popup.close();
 
     assert.deepEqual(errors, [], 'no script errors in the extension context');
