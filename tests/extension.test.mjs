@@ -1009,6 +1009,37 @@ test('unpacked add-on lays out an image detail page and adds the Folder link', {
     assert.equal(detailOn.moreCount, 1, 'turning the toggle back on relocates the controls again');
     assert.equal(detailOn.relocated, true, 'the relocated body class is back');
     assert.ok(detailOn.mainChildren.every((child) => !child.includes('detail-commentary') && !child.includes('tag-editor-section') && !child.includes('detail-danger-zone')), 'the controls leave the main column again');
+
+    // The Metadata card's gear lists every row behind a switch and saves the
+    // hidden fields to chrome.storage.sync.
+    await page.click('.mtm-meta-gear');
+    await page.waitForFunction(() => {
+      const menu = document.querySelector('.mtm-meta-panel');
+      return !!(menu && !menu.hidden);
+    }, null, { timeout: 10000 });
+    const metaFields = await page.evaluate(() => ({
+      labels: Array.from(document.querySelectorAll('.mtm-meta-panel .mtm-meta-title')).map((el) => el.textContent),
+      checked: Array.from(document.querySelectorAll('.mtm-meta-panel input[data-mtm-meta-field]')).map((el) => el.checked),
+      derived: Array.from(document.querySelectorAll('.mtm-meta-derived-value')).map((el) => el.textContent.trim())
+    }));
+    assert.deepEqual(metaFields.labels, ['Image ID', 'Path', 'Folder', 'File name'], 'the gear panel lists every metadata row plus the derived File name');
+    assert.deepEqual(metaFields.checked, [true, true, true, true], 'every field is shown by default');
+    assert.deepEqual(metaFields.derived, ['pic.png'], 'File name comes from Path when there is no Resolution row');
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-name"]');
+    await page.waitForFunction(() => {
+      const row = document.querySelector('tr[data-mtm-meta-derived="file-name"]');
+      return !!(row && row.classList.contains('mtm-meta-hidden') && getComputedStyle(row).display === 'none');
+    }, null, { timeout: 10000 });
+    await popup.waitForFunction(() => new Promise((resolve) => chrome.storage.sync.get('detailHiddenMeta', (data) => resolve(JSON.stringify(data.detailHiddenMeta) === '["file-name"]'))), null, { timeout: 10000 });
+    const storedHidden = await popup.evaluate(() => new Promise((resolve) => chrome.storage.sync.get('detailHiddenMeta', (data) => resolve(data.detailHiddenMeta))));
+    assert.deepEqual(storedHidden, ['file-name'], 'hiding a metadata field is saved in extension storage');
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-name"]');
+    await page.waitForFunction(() => document.querySelectorAll('tr.mtm-meta-hidden').length === 0, null, { timeout: 10000 });
+    await popup.waitForFunction(() => new Promise((resolve) => chrome.storage.sync.get('detailHiddenMeta', (data) => resolve(JSON.stringify(data.detailHiddenMeta) === '[]'))), null, { timeout: 10000 });
+    const clearedHidden = await popup.evaluate(() => new Promise((resolve) => chrome.storage.sync.get('detailHiddenMeta', (data) => resolve(data.detailHiddenMeta))));
+    assert.deepEqual(clearedHidden, [], 'showing every field again stores an empty hidden list');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.querySelector('.mtm-meta-panel').hidden), true, 'Escape closes the gear panel without folding the card');
     await popup.close();
 
     assert.deepEqual(errors, [], 'no script errors in the extension context');

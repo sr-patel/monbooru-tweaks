@@ -65,6 +65,165 @@
   outline-offset: 2px;
 }
 
+/* Customisable Metadata card: a small cog in the card's summary opens a
+   switch per metadata row. The card itself clips its content (Monbooru sets
+   overflow: hidden), so the popover is a child of the right column, which
+   becomes its positioning context. */
+.detail-meta-col:has(> .mtm-meta-panel) {
+  position: relative;
+}
+
+.detail-meta-panel > summary:has(> .mtm-meta-gear) {
+  display: flex;
+  align-items: center;
+}
+
+.mtm-meta-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 20px;
+  margin: -2px -4px -2px auto;
+  padding: 0;
+  color: var(--fg-dim, #a7a09a);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.mtm-meta-gear svg {
+  display: block;
+}
+
+.mtm-meta-gear:hover,
+.mtm-meta-gear.is-open {
+  color: var(--fg, #f0ece6);
+  background: var(--bg-surface, #1d1c1f);
+  border-color: var(--border, #3a373d);
+}
+
+.mtm-meta-gear:focus-visible {
+  outline: 2px solid var(--accent, #d26376);
+  outline-offset: 2px;
+}
+
+.mtm-meta-panel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  box-sizing: border-box;
+  width: 248px;
+  max-width: 100%;
+  padding: 8px 12px 4px;
+  color: var(--fg, #f0ece6);
+  background: var(--bg-surface, #1d1c1f);
+  border: 1px solid var(--border, #3a373d);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 35%);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  /* The list grows with every field; the script caps the height and the
+     rest scrolls inside the panel. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.mtm-meta-panel[hidden] {
+  display: none !important;
+}
+
+.mtm-meta-group {
+  padding: 0 0 3px;
+}
+
+.mtm-meta-group-title {
+  margin: 0 0 1px;
+  color: var(--fg-dim, #a7a09a);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.mtm-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.mtm-meta-title {
+  min-width: 0;
+  color: var(--fg, #f0ece6);
+  font-weight: 650;
+}
+
+.mtm-meta-row input[role="switch"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 19px;
+  margin: 0;
+  background: var(--bg-input, #2b282e);
+  border: 1px solid var(--border, #45414a);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.mtm-meta-row input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  transition: transform 120ms ease;
+}
+
+.mtm-meta-row input[role="switch"]:checked {
+  background: var(--accent, #d26376);
+  border-color: var(--accent, #d26376);
+}
+
+.mtm-meta-row input[role="switch"]:checked::after {
+  transform: translateX(15px);
+}
+
+.mtm-meta-row input[role="switch"]:focus-visible {
+  outline: 2px solid var(--accent, #d26376);
+  outline-offset: 2px;
+}
+
+/* Hidden fields stay in the card so the switch can bring them back. The
+   !important wins over Monbooru's own .meta-table tr { display: flex }. */
+.meta-table tr.mtm-meta-hidden {
+  display: none !important;
+}
+
+.mtm-meta-derived-value {
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .mtm-meta-gear {
+    width: 28px;
+    height: 26px;
+  }
+}
+
 /* The controls used to sit under the picture; now they live in the right
    column. The script measures the height really free in Monbooru's content
    scroller, sets --mtm-media-max-h on .detail-media and shifts the media

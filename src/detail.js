@@ -21,7 +21,15 @@
  *
  * The same pass adds a Folder row under Path in the Metadata card. It links
  * to Monbooru's own folder search, using the relative folder path that the
- * rename / move dialog already carries.
+ * rename / move dialog already carries. It also adds three derived rows:
+ * File name (from Path), Aspect ratio and Megapixels (from Resolution).
+ *
+ * A small gear on the Metadata card opens a panel with one switch per
+ * metadata row (including the added rows and plugin-provided rows). Every
+ * field is shown by default; the fields the user switches off are kept in
+ * the detailHiddenMeta list (empty by default, shared through
+ * chrome.storage.sync with a page localStorage fallback) and hidden rows
+ * stay in the card so the switch can bring them back.
  *
  * With "Prev / next previews" on (detailPreviews, on by default) a preview
  * of the previous and next image sits in the top corners laid over the
@@ -40,6 +48,18 @@
   var MORE_ATTR = 'data-monbooru-tweaks-detail';
   var FOLDER_ROW_CLASS = 'mtm-detail-folder-row';
   var FOLDER_LINK_CLASS = 'mtm-detail-folder-link';
+  // Customisable Metadata card: the fields the user switched off. Empty by
+  // default, so every existing field (and every added or plugin row) shows.
+  var HIDDEN_META_KEY = 'detailHiddenMeta';
+  var HIDDEN_META_FALLBACK_KEY = 'monbooru-tweaks.detail-hidden-meta';
+  var META_HIDDEN_CLASS = 'mtm-meta-hidden';
+  var META_ROW_KEY_ATTR = 'data-mtm-meta-key';
+  var META_ROW_FIELD_ATTR = 'data-mtm-meta-field';
+  var META_DERIVED_ATTR = 'data-mtm-meta-derived';
+  var META_GEAR_CLASS = 'mtm-meta-gear';
+  var META_PANEL_CLASS = 'mtm-meta-panel';
+  // Same cog as the Tweaks gear in masonry.js.
+  var META_GEAR_PATH = 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z';
   // Marks the detail body once the controls have moved out of the main
   // column, so the picture can take over the height they used to need.
   var RELOCATED_CLASS = 'mtm-detail-relocated';
@@ -110,6 +130,8 @@
   // one image forward only requests the one that entered the window.
   var prefetchImages = {};
   var prefetchKey = '';
+  var detailHiddenMeta = [];
+  var metaMenuSeq = 0;
 
   function directChild(parent, selector) {
     var found = parent.querySelectorAll(selector);
@@ -248,6 +270,469 @@
     if (link.textContent !== label) link.textContent = label;
   }
 
+  // ---- Customisable Metadata card -------------------------------------
+
+  function metaLabel(row) {
+    var th = directChild(row, 'th');
+    return th ? (th.textContent || '').replace(/\s+/g, ' ').trim() : '';
+  }
+
+  // Only the top-level meta tables directly inside .detail-meta-content are
+  // the Metadata card: plugin panels may carry tables of their own.
+  function metaTables(content) {
+    var tables = [];
+    for (var i = 0; i < content.children.length; i++) {
+      var child = content.children[i];
+      if (child.tagName === 'TABLE' && child.classList.contains('meta-table')) tables.push(child);
+    }
+    return tables;
+  }
+
+  function metaRows(content) {
+    var rows = [];
+    var tables = metaTables(content);
+    for (var t = 0; t < tables.length; t++) {
+      var found = tables[t].querySelectorAll('tr');
+      for (var r = 0; r < found.length; r++) {
+        if (metaLabel(found[r])) rows.push(found[r]);
+      }
+    }
+    return rows;
+  }
+
+  function metaRowByLabel(content, label) {
+    var rows = metaRows(content);
+    for (var i = 0; i < rows.length; i++) {
+      if (metaLabel(rows[i]) === label) return rows[i];
+    }
+    return null;
+  }
+
+  // The readable value of a metadata row: a copy button's data-copy carries
+  // the full untruncated value, otherwise the cell's text is used.
+  function metaRowValue(row) {
+    var td = directChild(row, 'td');
+    if (!td) return '';
+    var copy = td.querySelector('[data-copy]');
+    var raw = copy ? copy.getAttribute('data-copy') : td.textContent;
+    return (raw || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function metaSlug(label) {
+    var slug = String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    return slug || 'field';
+  }
+
+  // One stable key per row, in card order. Duplicate labels (a plugin adding
+  // its own "Resolution" row, say) get -2, -3 suffixes.
+  function collectMetaFields(content) {
+    var fields = [];
+    var used = {};
+    var rows = metaRows(content);
+    for (var i = 0; i < rows.length; i++) {
+      var label = metaLabel(rows[i]);
+      var base = metaSlug(label);
+      var key = base;
+      var n = 2;
+      while (used[key]) key = base + '-' + n++;
+      used[key] = true;
+      fields.push({ key: key, label: label, row: rows[i] });
+    }
+    return fields;
+  }
+
+  function formatAspectRatio(width, height) {
+    return (width / height).toFixed(2) + ' : 1';
+  }
+
+  function formatMegapixels(width, height) {
+    var mp = (width * height) / 1000000;
+    if (mp >= 100) return mp.toFixed(1) + ' MP';
+    if (mp >= 0.1) return mp.toFixed(2) + ' MP';
+    return mp.toPrecision(2) + ' MP';
+  }
+
+  function derivedRow(kind, label) {
+    var row = document.createElement('tr');
+    row.className = 'mtm-meta-added';
+    row.setAttribute(META_DERIVED_ATTR, kind);
+    var th = document.createElement('th');
+    th.textContent = label;
+    var td = document.createElement('td');
+    td.className = 'mtm-meta-derived-value';
+    row.appendChild(th);
+    row.appendChild(td);
+    return row;
+  }
+
+  // Put a derived row directly below its source row, updating the value only
+  // when it changed (the document observer would rescan on every write).
+  function ensureDerivedRow(content, kind, label, anchor, value) {
+    var row = content.querySelector('tr[' + META_DERIVED_ATTR + '="' + kind + '"]');
+    if (!row) row = derivedRow(kind, label);
+    if (anchor.nextElementSibling !== row) {
+      if (!row.parentNode) anchor.parentNode.insertBefore(row, anchor.nextSibling);
+      else anchor.parentNode.insertBefore(row, anchor.nextSibling);
+    }
+    var td = directChild(row, 'td');
+    if (td && td.textContent !== value) td.textContent = value;
+    return row;
+  }
+
+  function removeDerivedRow(content, kind) {
+    var row = content.querySelector('tr[' + META_DERIVED_ATTR + '="' + kind + '"]');
+    if (row && row.parentNode) row.parentNode.removeChild(row);
+  }
+
+  // File name (from Path), Aspect ratio and Megapixels (from Resolution).
+  // Each follows its source row and disappears if the source row does.
+  function addDerivedMetaRows(content) {
+    var pathRow = metaRowByLabel(content, 'Path');
+    if (pathRow) {
+      var path = metaRowValue(pathRow);
+      var parts = path.split(/[\\/]/);
+      var name = parts.length ? parts[parts.length - 1] : '';
+      if (name) {
+        var anchor = pathRow;
+        var folderRow = null;
+        for (var i = 0; i < pathRow.parentNode.children.length; i++) {
+          var child = pathRow.parentNode.children[i];
+          if (child.classList && child.classList.contains(FOLDER_ROW_CLASS)) { folderRow = child; break; }
+        }
+        if (folderRow && pathRow.nextElementSibling === folderRow) anchor = folderRow;
+        ensureDerivedRow(content, 'file-name', 'File name', anchor, name);
+      } else {
+        removeDerivedRow(content, 'file-name');
+      }
+    } else {
+      removeDerivedRow(content, 'file-name');
+    }
+
+    var resRow = metaRowByLabel(content, 'Resolution');
+    var match = resRow ? /(\d+)\s*[\u00d7xX*]\s*(\d+)/.exec(metaRowValue(resRow)) : null;
+    var width = match ? parseInt(match[1], 10) : 0;
+    var height = match ? parseInt(match[2], 10) : 0;
+    if (width > 0 && height > 0) {
+      var aspectRow = ensureDerivedRow(content, 'aspect-ratio', 'Aspect ratio', resRow, formatAspectRatio(width, height));
+      ensureDerivedRow(content, 'megapixels', 'Megapixels', aspectRow, formatMegapixels(width, height));
+    } else {
+      removeDerivedRow(content, 'aspect-ratio');
+      removeDerivedRow(content, 'megapixels');
+    }
+  }
+
+  // ---- Show / hide fields ----------------------------------------------
+
+  function normalizeHiddenMeta(value) {
+    var list = value;
+    if (typeof list === 'string') {
+      try {
+        list = JSON.parse(list);
+      } catch (e) {
+        list = list.split(',');
+      }
+    }
+    if (!Array.isArray(list)) return [];
+    var seen = {};
+    var out = [];
+    for (var i = 0; i < list.length && out.length < 64; i++) {
+      if (list[i] === null || typeof list[i] === 'undefined') continue;
+      var key = String(list[i]).trim();
+      if (!key || key.length > 80 || seen[key]) continue;
+      seen[key] = true;
+      out.push(key);
+    }
+    out.sort();
+    return out;
+  }
+
+  function readHiddenMetaFallback() {
+    try {
+      return normalizeHiddenMeta(window.localStorage.getItem(HIDDEN_META_FALLBACK_KEY));
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function sameHiddenMeta(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  }
+
+  function writeHiddenMetaFallback(value) {
+    try {
+      window.localStorage.setItem(HIDDEN_META_FALLBACK_KEY, JSON.stringify(value));
+    } catch (e) {}
+  }
+
+  function persistHiddenMeta(value) {
+    writeHiddenMetaFallback(value);
+    var area = storageArea();
+    if (!area) return;
+    try {
+      var payload = {};
+      payload[HIDDEN_META_KEY] = value;
+      area.set(payload, function () {
+        try { if (typeof chrome !== 'undefined' && chrome.runtime) void chrome.runtime.lastError; } catch (e) {}
+      });
+    } catch (e) {}
+  }
+
+  function setHiddenMeta(value) {
+    var next = normalizeHiddenMeta(value);
+    if (sameHiddenMeta(next, detailHiddenMeta)) return;
+    detailHiddenMeta = next;
+    enhance();
+  }
+
+  // Switch one field on or off. Hidden fields are remembered in the shared
+  // list; showing a field removes its key again so the default stays "all
+  // fields shown".
+  function setMetaFieldHidden(key, hidden, persist) {
+    var index = detailHiddenMeta.indexOf(key);
+    if (hidden && index < 0) {
+      detailHiddenMeta = normalizeHiddenMeta(detailHiddenMeta.concat([key]));
+    } else if (!hidden && index >= 0) {
+      var next = detailHiddenMeta.slice();
+      next.splice(index, 1);
+      detailHiddenMeta = normalizeHiddenMeta(next);
+    } else {
+      return;
+    }
+    if (persist) persistHiddenMeta(detailHiddenMeta);
+    enhance();
+  }
+
+  function applyHiddenMeta(fields) {
+    for (var i = 0; i < fields.length; i++) {
+      var field = fields[i];
+      var hidden = detailHiddenMeta.indexOf(field.key) >= 0;
+      if (field.row.getAttribute(META_ROW_KEY_ATTR) !== field.key) field.row.setAttribute(META_ROW_KEY_ATTR, field.key);
+      if (field.row.classList.contains(META_HIDDEN_CLASS) !== hidden) {
+        field.row.classList.toggle(META_HIDDEN_CLASS, hidden);
+      }
+    }
+  }
+
+  function ensureMetaGear(panel) {
+    var summary = directChild(panel, 'summary');
+    if (!summary) return null;
+    var gear = directChild(summary, '.' + META_GEAR_CLASS);
+    if (gear) return gear;
+    gear = document.createElement('button');
+    gear.type = 'button';
+    gear.className = META_GEAR_CLASS;
+    gear.setAttribute('aria-label', 'Choose metadata fields');
+    gear.setAttribute('aria-haspopup', 'true');
+    gear.setAttribute('aria-expanded', 'false');
+    gear.title = 'Choose metadata fields';
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('fill', 'currentColor');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    var cog = document.createElementNS(ns, 'path');
+    cog.setAttribute('d', META_GEAR_PATH);
+    svg.appendChild(cog);
+    gear.appendChild(svg);
+    summary.appendChild(gear);
+    return gear;
+  }
+
+  function closeMetaMenu(menu) {
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    menu.style.maxHeight = '';
+    var col = menu.parentElement;
+    var gear = col ? col.querySelector('.' + META_GEAR_CLASS) : null;
+    if (gear) {
+      gear.setAttribute('aria-expanded', 'false');
+      gear.classList.remove('is-open');
+    }
+  }
+
+  // Keep the open panel inside the right column and the viewport: align its
+  // right edge with the gear (clamped to the column), and cap its height to
+  // the room below so it scrolls instead of running off a phone screen.
+  function positionMetaMenu(menu, gear) {
+    var col = menu.parentElement;
+    if (!col || !gear || menu.hidden) return;
+    menu.style.maxHeight = '';
+    var colRect = col.getBoundingClientRect();
+    var gearRect = gear.getBoundingClientRect();
+    var width = menu.offsetWidth;
+    var left = gearRect.right - colRect.left - width;
+    if (left + width > col.clientWidth) left = col.clientWidth - width;
+    if (left < 0) left = 0;
+    var fullHeight = menu.offsetHeight;
+    // max-height only bounds the content box unless the page sets
+    // border-box, so take the panel's padding and border out of the room.
+    var extra = Math.max(0, Math.ceil(menu.getBoundingClientRect().height - menu.clientHeight));
+    var gap = 6;
+    var below = Math.floor(window.innerHeight - gearRect.bottom - gap - 8);
+    var above = Math.floor(gearRect.top - gap - 8);
+    var top;
+    var room;
+    // Open below the gear when there is room for the list (or at least as
+    // much room as above it); near the bottom of the window, flip it above.
+    if (below >= Math.min(fullHeight + extra, 160) || below >= above) {
+      top = gearRect.bottom - colRect.top + gap;
+      room = below;
+    } else {
+      room = above;
+      var shown = Math.min(fullHeight + extra, Math.max(96, room));
+      top = gearRect.top - colRect.top - gap - shown;
+    }
+    menu.style.left = Math.round(left) + 'px';
+    menu.style.top = Math.round(top) + 'px';
+    menu.style.maxHeight = Math.max(96, room - extra) + 'px';
+  }
+
+  function openMetaMenu(menu, gear) {
+    if (!menu || !gear) return;
+    menu.hidden = false;
+    gear.setAttribute('aria-expanded', 'true');
+    gear.classList.add('is-open');
+    positionMetaMenu(menu, gear);
+  }
+
+  function bindMetaMenu(menu, gear) {
+    if (gear && !gear._mtmMetaBound) {
+      gear._mtmMetaBound = true;
+      gear.addEventListener('click', function (event) {
+        // The gear sits in the <details> summary; keep it from folding the card.
+        event.preventDefault();
+        event.stopPropagation();
+        if (menu.hidden) {
+          openMetaMenu(menu, gear);
+          var first = menu.querySelector('input');
+          if (first) first.focus();
+        } else {
+          closeMetaMenu(menu);
+        }
+      });
+      gear.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && !menu.hidden) {
+          event.stopPropagation();
+          closeMetaMenu(menu);
+          gear.focus();
+        }
+      });
+      gear.addEventListener('focusout', function (event) {
+        if (menu.hidden) return;
+        var next = event.relatedTarget;
+        if (next && next !== menu && !menu.contains(next)) closeMetaMenu(menu);
+      });
+    }
+    if (!menu._mtmMetaBound) {
+      menu._mtmMetaBound = true;
+      menu.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape' || menu.hidden) return;
+        event.stopPropagation();
+        closeMetaMenu(menu);
+        var col = menu.parentElement;
+        var btn = col ? col.querySelector('.' + META_GEAR_CLASS) : null;
+        if (btn) btn.focus();
+      });
+      menu.addEventListener('focusout', function (event) {
+        if (menu.hidden) return;
+        var col = menu.parentElement;
+        var btn = col ? col.querySelector('.' + META_GEAR_CLASS) : null;
+        var next = event.relatedTarget;
+        if (next && next !== btn && !menu.contains(next)) closeMetaMenu(menu);
+      });
+    }
+  }
+
+  // The switch list follows the rows in the card: rebuild only when a row is
+  // added, removed or renamed (plugin rows arriving by HTMX, say), and
+  // otherwise just update the checked states.
+  function syncMetaMenu(menu, fields) {
+    var sig = fields.map(function (field) { return field.key + '\u0000' + field.label; }).join('\u0001');
+    if (menu._mtmFieldsSig !== sig) {
+      var active = document.activeElement;
+      var activeKey = active && menu.contains(active) ? active.getAttribute(META_ROW_FIELD_ATTR) : null;
+      while (menu.firstChild) menu.removeChild(menu.firstChild);
+      var group = document.createElement('div');
+      group.className = 'mtm-meta-group';
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', 'Metadata fields');
+      var title = document.createElement('div');
+      title.className = 'mtm-meta-group-title';
+      title.setAttribute('aria-hidden', 'true');
+      title.textContent = 'Show in card';
+      group.appendChild(title);
+      fields.forEach(function (field) {
+        var row = document.createElement('label');
+        row.className = 'mtm-meta-row';
+        var text = document.createElement('span');
+        text.className = 'mtm-meta-title';
+        text.textContent = field.label;
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.setAttribute('role', 'switch');
+        input.setAttribute(META_ROW_FIELD_ATTR, field.key);
+        input.addEventListener('change', function () {
+          setMetaFieldHidden(field.key, !input.checked, true);
+        });
+        row.appendChild(text);
+        row.appendChild(input);
+        group.appendChild(row);
+      });
+      menu.appendChild(group);
+      menu._mtmFieldsSig = sig;
+      if (activeKey) {
+        var again = menu.querySelector('input[' + META_ROW_FIELD_ATTR + '="' + activeKey + '"]');
+        if (again) again.focus();
+      }
+    }
+    var inputs = menu.querySelectorAll('input[' + META_ROW_FIELD_ATTR + ']');
+    for (var i = 0; i < inputs.length; i++) {
+      var want = detailHiddenMeta.indexOf(inputs[i].getAttribute(META_ROW_FIELD_ATTR)) < 0;
+      if (inputs[i].checked !== want) inputs[i].checked = want;
+    }
+  }
+
+  function ensureMetadataCard(metaCol) {
+    var panel = directChild(metaCol, '.detail-meta-panel');
+    var content = panel ? directChild(panel, '.detail-meta-content') : null;
+    if (!panel || !content) return;
+    addDerivedMetaRows(content);
+    var fields = collectMetaFields(content);
+    applyHiddenMeta(fields);
+
+    var gear = ensureMetaGear(panel);
+    var menu = directChild(metaCol, '.' + META_PANEL_CLASS);
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.className = META_PANEL_CLASS;
+      menu.id = 'mtm-meta-panel-' + (++metaMenuSeq);
+      menu.hidden = true;
+      menu.setAttribute('role', 'group');
+      menu.setAttribute('aria-label', 'Metadata fields');
+    }
+    // Keep the popover directly after the card so the relocated controls
+    // stay the last child of the right column.
+    if (menu.parentElement !== metaCol || menu.previousElementSibling !== panel) {
+      metaCol.insertBefore(menu, panel.nextSibling);
+    }
+    if (gear) {
+      if (gear.getAttribute('aria-controls') !== menu.id) gear.setAttribute('aria-controls', menu.id);
+      bindMetaMenu(menu, gear);
+      syncMetaMenu(menu, fields);
+      if (!menu.hidden) {
+        gear.setAttribute('aria-expanded', 'true');
+        positionMetaMenu(menu, gear);
+      }
+    }
+  }
+
   function isWideLayout() {
     return typeof window.matchMedia === 'function'
       ? window.matchMedia(WIDE_QUERY).matches
@@ -336,7 +821,8 @@
       move: readMoveFallback(),
       previews: readPreviewsFallback(),
       previewSize: readPreviewSizeFallback(),
-      prefetch: readPrefetchFallback()
+      prefetch: readPrefetchFallback(),
+      hiddenMeta: readHiddenMetaFallback()
     };
   }
 
@@ -357,6 +843,7 @@
         defaults[PREVIEWS_KEY] = true;
         defaults[PREVIEW_KEY] = DEFAULT_PREVIEW;
         defaults[PREFETCH_KEY] = DEFAULT_PREFETCH;
+        defaults[HIDDEN_META_KEY] = [];
         area.get(defaults, function (items) {
           var failure = null;
           try {
@@ -367,7 +854,8 @@
             move: normalizeMove(items[MOVE_KEY]),
             previews: normalizePreviews(items[PREVIEWS_KEY]),
             previewSize: normalizePreviewSize(items[PREVIEW_KEY]),
-            prefetch: normalizePrefetch(items[PREFETCH_KEY])
+            prefetch: normalizePrefetch(items[PREFETCH_KEY]),
+            hiddenMeta: normalizeHiddenMeta(items[HIDDEN_META_KEY])
           });
         });
         // A stale extension context can leave the callback uncalled.
@@ -821,6 +1309,7 @@
 
     var folder = currentFolder();
     if (folder !== null) ensureFolderRow(metaCol, folder);
+    ensureMetadataCard(metaCol);
   }
 
   function queueScan() {
@@ -867,6 +1356,7 @@
           if (PREVIEWS_KEY in changes) setPreviews(changes[PREVIEWS_KEY].newValue);
           if (PREVIEW_KEY in changes) setPreviewSize(changes[PREVIEW_KEY].newValue);
           if (PREFETCH_KEY in changes) setPrefetch(changes[PREFETCH_KEY].newValue);
+          if (HIDDEN_META_KEY in changes) setHiddenMeta(changes[HIDDEN_META_KEY].newValue);
         });
       }
     } catch (e) {}
@@ -877,6 +1367,7 @@
       if (event.key === PREVIEWS_FALLBACK_KEY || event.key === null) setPreviews(readPreviewsFallback());
       if (event.key === PREVIEW_FALLBACK_KEY || event.key === null) setPreviewSize(readPreviewSizeFallback());
       if (event.key === PREFETCH_FALLBACK_KEY || event.key === null) setPrefetch(readPrefetchFallback());
+      if (event.key === HIDDEN_META_FALLBACK_KEY || event.key === null) setHiddenMeta(readHiddenMetaFallback());
     });
     window.addEventListener('monbooru-tweaks:changed', function (event) {
       var change = event && event.detail;
@@ -890,7 +1381,19 @@
       else setPreviewSize(readPreviewSizeFallback());
       if (change && PREFETCH_KEY in change) setPrefetch(change[PREFETCH_KEY]);
       else setPrefetch(readPrefetchFallback());
+      if (change && HIDDEN_META_KEY in change) setHiddenMeta(change[HIDDEN_META_KEY]);
+      else setHiddenMeta(readHiddenMetaFallback());
     });
+    // A click anywhere outside the open metadata popover closes it.
+    document.addEventListener('pointerdown', function (event) {
+      var menu = document.querySelector('.' + META_PANEL_CLASS + ':not([hidden])');
+      if (!menu) return;
+      var col = menu.parentElement;
+      var gear = col ? col.querySelector('.' + META_GEAR_CLASS) : null;
+      var target = event.target;
+      if (target && target.nodeType === 1 && (menu.contains(target) || (gear && gear.contains(target)))) return;
+      closeMetaMenu(menu);
+    }, true);
     enhance();
   }
 
@@ -901,13 +1404,16 @@
     var nextPreviews = normalizePreviews(settings.previews);
     var nextPreviewSize = normalizePreviewSize(settings.previewSize);
     var nextPrefetch = normalizePrefetch(settings.prefetch);
+    var nextHiddenMeta = normalizeHiddenMeta(settings.hiddenMeta);
     if (nextMargin === detailMargin && nextMove === detailMove && nextPreviews === detailPreviews &&
-        nextPreviewSize === previewSize && nextPrefetch === prefetchCount) return;
+        nextPreviewSize === previewSize && nextPrefetch === prefetchCount &&
+        sameHiddenMeta(nextHiddenMeta, detailHiddenMeta)) return;
     detailMargin = nextMargin;
     detailMove = nextMove;
     detailPreviews = nextPreviews;
     previewSize = nextPreviewSize;
     prefetchCount = nextPrefetch;
+    detailHiddenMeta = nextHiddenMeta;
     enhance();
   });
 })();

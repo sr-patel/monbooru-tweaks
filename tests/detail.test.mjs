@@ -334,6 +334,7 @@ function detailPage(folder) {
             <tr><th>Image ID</th><td><button type="button" class="mono-small sha-copyable" data-copy="1" title="Click to copy">1</button></td></tr>
             <tr><th>Path</th><td><button type="button" class="mono-small sha-truncated sha-copyable" data-copy="${escAttr(canonical)}" title="${escAttr(canonical)} (click to copy)">${escAttr(canonical)}</button><span class="copy-flash" hidden>copied</span></td></tr>
             <tr><th>Type</th><td>png</td></tr>
+            <tr><th>Resolution</th><td>736 &times; 491</td></tr>
             <tr><th>File size</th><td>1.2 MB</td></tr>
           </tbody></table>
           <hr class="meta-editable-separator">
@@ -699,6 +700,87 @@ function readDetail(page) {
       } : null,
       pathCopy: pathButton ? pathButton.getAttribute('data-copy') : null,
       pathTitle: pathButton ? pathButton.getAttribute('title') : null,
+      // The customisable Metadata card: rows, derived rows, the gear in the
+      // summary and the switch panel it opens.
+      meta: (() => {
+        const details = metaCol ? metaCol.querySelector(':scope > .detail-meta-panel') : null;
+        const content = details ? details.querySelector(':scope > .detail-meta-content') : null;
+        const tables = content ? Array.from(content.children).filter((el) => el.matches('table.meta-table')) : [];
+        const rows = tables.flatMap((table) => Array.from(table.querySelectorAll('tr')))
+          .filter((tr) => tr.querySelector(':scope > th'));
+        const readRow = (tr) => {
+          const th = tr.querySelector(':scope > th');
+          const td = tr.querySelector(':scope > td');
+          return {
+            label: th ? th.textContent.replace(/\s+/g, ' ').trim() : '',
+            key: tr.getAttribute('data-mtm-meta-key'),
+            derived: tr.hasAttribute('data-mtm-meta-derived'),
+            hidden: tr.classList.contains('mtm-meta-hidden'),
+            display: getComputedStyle(tr).display,
+            value: td ? td.textContent.replace(/\s+/g, ' ').trim() : '',
+            rect: rect(tr)
+          };
+        };
+        const rowInfo = rows.map(readRow);
+        const menu = metaCol ? Array.from(metaCol.children).find((el) => el.classList.contains('mtm-meta-panel')) : null;
+        const gear = details ? details.querySelector(':scope > summary > .mtm-meta-gear') : null;
+        const menuItems = menu ? Array.from(menu.querySelectorAll('.mtm-meta-row')).map((row) => {
+          const input = row.querySelector('input[data-mtm-meta-field]');
+          const title = row.querySelector('.mtm-meta-title');
+          return {
+            title: title ? title.textContent : null,
+            key: input ? input.getAttribute('data-mtm-meta-field') : null,
+            role: input ? input.getAttribute('role') : null,
+            type: input ? input.type : null,
+            checked: input ? input.checked : null,
+            switchRect: rect(input)
+          };
+        }) : [];
+        const summary = details ? details.querySelector(':scope > summary') : null;
+        return {
+          detailsOpen: details ? details.open : null,
+          summaryText: summary ? summary.textContent.replace(/\s+/g, ' ').trim() : null,
+          rows: rowInfo,
+          labels: rowInfo.map((row) => row.label),
+          keys: rowInfo.map((row) => row.key),
+          visibleLabels: rowInfo.filter((row) => !row.hidden && row.display !== 'none').map((row) => row.label),
+          derived: Object.fromEntries(rowInfo.filter((row) => row.derived).map((row) => [row.label, row.value])),
+          gear: gear ? {
+            inSummary: !!(summary && gear.parentElement === summary),
+            isLastInSummary: !!(summary && summary.lastElementChild === gear),
+            label: gear.getAttribute('aria-label'),
+            title: gear.getAttribute('title'),
+            hasPopup: gear.getAttribute('aria-haspopup'),
+            expanded: gear.getAttribute('aria-expanded'),
+            controls: gear.getAttribute('aria-controls'),
+            svg: !!gear.querySelector('svg path[d]'),
+            rect: rect(gear)
+          } : null,
+          menu: menu ? {
+            id: menu.id,
+            hidden: menu.hidden,
+            parentIsMetaCol: menu.parentElement === metaCol,
+            afterDetails: !!(details && menu.previousElementSibling === details),
+            isLastInMetaCol: menu.parentElement === metaCol && metaCol.lastElementChild === menu,
+            ariaLabel: menu.getAttribute('aria-label'),
+            role: menu.getAttribute('role'),
+            groupTitle: menu.querySelector('.mtm-meta-group-title') ? menu.querySelector('.mtm-meta-group-title').textContent : null,
+            items: menuItems,
+            labels: menuItems.map((item) => item.title),
+            keys: menuItems.map((item) => item.key),
+            checked: menuItems.map((item) => item.checked),
+            rect: rect(menu),
+            computedPosition: getComputedStyle(menu).position,
+            scrollHeight: menu.scrollHeight,
+            clientHeight: menu.clientHeight,
+            maxHeight: menu.style.maxHeight
+          } : null,
+          menuCount: metaCol ? metaCol.querySelectorAll(':scope > .mtm-meta-panel').length : 0,
+          gearCount: metaCol ? metaCol.querySelectorAll('.mtm-meta-gear').length : 0,
+          detailsCount: metaCol ? Array.from(metaCol.children).filter((el) => el.classList.contains('detail-meta-panel')).length : 0,
+          focus: document.activeElement ? (document.activeElement.getAttribute('data-mtm-meta-field') || document.activeElement.className || document.activeElement.tagName) : null
+        };
+      })(),
       // Previous / next previews laid over the top corners of the picture.
       previews: (() => {
         const media = document.querySelector('.detail-media');
@@ -2146,6 +2228,266 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     assert.equal(updated.moreCount, 1, 'an in-place folder update does not disturb the relocated controls');
   });
 
+  await t.test('lists every metadata row behind a gear and adds derived rows', async () => {
+    await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
+    await waitForDetail(page);
+    await page.waitForFunction(() => !!document.querySelector('tr[data-mtm-meta-derived="megapixels"]'), null, { timeout: 5000 });
+    const m = await readDetail(page);
+    assert.deepEqual(m.meta.labels, ['Image ID', 'Path', 'Folder', 'File name', 'Type', 'Resolution', 'Aspect ratio', 'Megapixels', 'File size', 'Sources'], 'the card lists every field plus the derived rows in order');
+    assert.deepEqual(m.meta.keys, ['image-id', 'path', 'folder', 'file-name', 'type', 'resolution', 'aspect-ratio', 'megapixels', 'file-size', 'sources'], 'each row gets a stable key');
+    assert.equal(m.meta.derived['File name'], 'pic.png', 'File name comes from Path');
+    assert.equal(m.meta.derived['Aspect ratio'], '1.50 : 1', 'Aspect ratio comes from Resolution');
+    assert.equal(m.meta.derived['Megapixels'], '0.36 MP', 'Megapixels comes from Resolution');
+    assert.deepEqual(m.meta.visibleLabels, m.meta.labels, 'all fields are shown by default');
+    assert.equal(m.meta.gearCount, 1, 'one gear is added to the Metadata card');
+    assert.ok(m.meta.gear, 'the card has its own gear');
+    assert.equal(m.meta.gear.inSummary, true, 'the gear lives in the card summary');
+    assert.equal(m.meta.gear.isLastInSummary, true);
+    assert.equal(m.meta.gear.label, 'Choose metadata fields');
+    assert.equal(m.meta.gear.hasPopup, 'true');
+    assert.equal(m.meta.gear.expanded, 'false');
+    assert.equal(m.meta.gear.svg, true);
+    assert.equal(m.meta.gear.controls, m.meta.menu.id, 'the gear points at its switch panel');
+    assert.equal(m.meta.menu.hidden, true, 'the panel starts closed');
+    assert.equal(m.meta.menu.parentIsMetaCol, true, 'the panel lives in the right column, outside the clipping card');
+    assert.equal(m.meta.menu.afterDetails, true, 'the panel follows the Metadata card');
+    assert.equal(m.meta.menu.isLastInMetaCol, false, 'the relocated controls stay the last child of the right column');
+    assert.equal(m.moreIsLast, true);
+    assert.equal(m.meta.gearCount, 1, 'no duplicate gears');
+    assert.equal(m.meta.menuCount, 1, 'no duplicate switch panels');
+
+    await page.click('.mtm-meta-gear');
+    const open = await readDetail(page);
+    assert.equal(open.meta.detailsOpen, true, 'clicking the gear does not fold the Metadata card');
+    assert.equal(open.meta.gear.expanded, 'true');
+    assert.equal(open.meta.menu.hidden, false);
+    assert.equal(open.meta.menu.computedPosition, 'absolute');
+    assert.equal(open.meta.menu.role, 'group');
+    assert.equal(open.meta.menu.ariaLabel, 'Metadata fields');
+    assert.equal(open.meta.menu.groupTitle, 'Show in card');
+    assert.deepEqual(open.meta.menu.labels, open.meta.labels, 'the panel lists every row in the card');
+    assert.deepEqual(open.meta.menu.keys, open.meta.keys);
+    assert.equal(open.meta.menu.checked.every(Boolean), true, 'every existing field defaults on');
+    assert.equal(open.meta.menu.items.every((item) => item.role === 'switch' && item.type === 'checkbox'), true, 'each field has a switch');
+    assert.ok(open.meta.menu.rect.width > 220 && open.meta.menu.rect.width <= 248.5, 'the panel keeps the gear-panel width (' + open.meta.menu.rect.width.toFixed(1) + 'px)');
+    assert.ok(open.meta.menu.rect.left >= open.metaRect.left - 0.5 && open.meta.menu.rect.right <= open.metaRect.right + 0.5, 'the panel stays inside the right column');
+    assert.ok(open.meta.menu.rect.left >= -0.5 && open.meta.menu.rect.right <= open.viewportWidth + 0.5, 'the panel stays inside the viewport');
+    assert.ok(open.meta.menu.rect.top >= open.meta.gear.rect.bottom, 'the panel opens below the gear');
+    assert.ok(open.meta.menu.rect.bottom <= open.viewportHeight + 0.5, 'the panel fits inside the viewport height');
+    assert.ok(open.meta.menu.rect.right <= open.meta.gear.rect.right + 0.5, 'the panel aligns with the gear and opens leftwards');
+    assert.match(open.meta.menu.maxHeight, /^[0-9]+px$/, 'the panel height is capped by the script');
+    assert.ok(open.meta.menu.scrollHeight <= open.meta.menu.clientHeight + 1, 'the desktop panel shows its whole list without scrolling');
+
+    // Escape closes the panel and returns focus to the gear; the card stays open.
+    await page.keyboard.press('Escape');
+    const closed = await readDetail(page);
+    assert.equal(closed.meta.menu.hidden, true, 'Escape closes the switch panel');
+    assert.equal(closed.meta.gear.expanded, 'false');
+    assert.equal(closed.meta.detailsOpen, true, 'the Metadata card stays open');
+    assert.equal(closed.meta.focus, 'mtm-meta-gear', 'focus returns to the gear');
+    assert.equal(closed.meta.menuCount, 1);
+    // Clicking the gear again opens it; clicking outside closes it.
+    await page.click('.mtm-meta-gear');
+    assert.equal((await readDetail(page)).meta.menu.hidden, false);
+    await page.click('.detail-media .detail-img');
+    const outside = await readDetail(page);
+    assert.equal(outside.meta.menu.hidden, true, 'a click outside closes the switch panel');
+    assert.equal(outside.meta.detailsOpen, true);
+  });
+
+  await t.test('toggles metadata fields on and off and remembers the hidden ones', async () => {
+    const HIDDEN_KEY = 'monbooru-tweaks.detail-hidden-meta';
+    await page.evaluate((key) => localStorage.removeItem(key), HIDDEN_KEY);
+    await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
+    await waitForDetail(page);
+    await page.waitForFunction(() => !!document.querySelector('.mtm-meta-gear'), null, { timeout: 5000 });
+    await page.click('.mtm-meta-gear');
+    assert.equal((await readDetail(page)).meta.menu.hidden, false);
+
+    // Switch File size off: the row hides, the panel and card stay open.
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-size"]');
+    await page.waitForFunction(() => {
+      const rows = Array.from(document.querySelectorAll('.detail-meta-content .meta-table tr'));
+      const row = rows.find((tr) => tr.querySelector(':scope > th') && tr.querySelector(':scope > th').textContent.trim() === 'File size');
+      return !!(row && row.classList.contains('mtm-meta-hidden') && getComputedStyle(row).display === 'none');
+    }, null, { timeout: 5000 });
+    const one = await readDetail(page);
+    assert.equal(one.meta.menu.hidden, false, 'the panel stays open while toggling');
+    assert.equal(one.meta.detailsOpen, true, 'the card stays open while toggling');
+    assert.equal(one.meta.rows.find((row) => row.label === 'File size').hidden, true);
+    assert.equal(one.meta.rows.find((row) => row.label === 'File size').display, 'none', 'a hidden row takes no space');
+    assert.equal(one.meta.menu.items.find((item) => item.key === 'file-size').checked, false);
+    assert.deepEqual(one.meta.visibleLabels, ['Image ID', 'Path', 'Folder', 'File name', 'Type', 'Resolution', 'Aspect ratio', 'Megapixels', 'Sources'], 'only the switched-off field is hidden');
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '["file-size"]', 'the hidden field is saved by its key');
+
+    // Hide Path, Sources and the derived Aspect ratio too. File name keeps
+    // working while its source Path row is hidden.
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="path"]');
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="aspect-ratio"]');
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="sources"]');
+    await page.waitForFunction(() => document.querySelector('input[data-mtm-meta-field="sources"]').checked === false, null, { timeout: 5000 });
+    const several = await readDetail(page);
+    assert.deepEqual(several.meta.visibleLabels, ['Image ID', 'Folder', 'File name', 'Type', 'Resolution', 'Megapixels'], 'each field toggles on its own');
+    assert.equal(several.meta.derived['File name'], 'pic.png', 'File name still has its value while Path is hidden');
+    assert.equal(several.meta.menuCount, 1, 'toggling does not duplicate the panel');
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '["aspect-ratio","file-size","path","sources"]', 'the hidden list is saved sorted');
+
+    // Reload: the hidden fields stay hidden and their switches stay off.
+    await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
+    await waitForDetail(page);
+    await page.waitForFunction(() => !!document.querySelector('.mtm-meta-gear'), null, { timeout: 5000 });
+    const reloaded = await readDetail(page);
+    assert.deepEqual(reloaded.meta.visibleLabels, ['Image ID', 'Folder', 'File name', 'Type', 'Resolution', 'Megapixels'], 'hidden fields stay hidden after a reload');
+    assert.equal(reloaded.meta.gear.expanded, 'false', 'the panel starts closed after a reload');
+    await page.click('.mtm-meta-gear');
+    const reopened = await readDetail(page);
+    assert.deepEqual(reopened.meta.menu.checked, [true, false, true, true, true, true, false, true, false, false], 'the reopened panel shows which fields are hidden');
+
+    // Switch everything back on from the panel: the default (nothing
+    // hidden) is restored and saved as an empty list.
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="path"]');
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="aspect-ratio"]');
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="file-size"]');
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="sources"]');
+    await page.waitForFunction(() => document.querySelector('input[data-mtm-meta-field="sources"]').checked === true, null, { timeout: 5000 });
+    const shown = await readDetail(page);
+    assert.deepEqual(shown.meta.visibleLabels, shown.meta.labels, 'all fields are visible again');
+    assert.equal(shown.meta.menu.checked.every(Boolean), true);
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '[]', 'showing every field stores an empty hidden list');
+    await page.keyboard.press('Escape');
+    assert.equal((await readDetail(page)).meta.menu.hidden, true);
+  });
+
+  await t.test('follows hidden-field changes and row swaps from elsewhere', async () => {
+    const HIDDEN_KEY = 'monbooru-tweaks.detail-hidden-meta';
+    await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
+    await waitForDetail(page);
+    await page.waitForFunction(() => !!document.querySelector('.mtm-meta-gear'), null, { timeout: 5000 });
+    await page.evaluate((key) => {
+      localStorage.removeItem(key);
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: null }));
+    }, HIDDEN_KEY);
+    await page.waitForFunction(() => document.querySelectorAll('.meta-table tr.mtm-meta-hidden').length === 0, null, { timeout: 5000 });
+
+    // A hidden list saved by another tab (localStorage fallback path).
+    await page.evaluate((key) => {
+      const value = JSON.stringify(['resolution', 'aspect-ratio']);
+      localStorage.setItem(key, value);
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }));
+    }, HIDDEN_KEY);
+    await page.waitForFunction(() => document.querySelector('.mtm-meta-panel input[data-mtm-meta-field="aspect-ratio"]').checked === false, null, { timeout: 5000 });
+    const external = await readDetail(page);
+    assert.deepEqual(external.meta.labels.filter((label) => !external.meta.visibleLabels.includes(label)), ['Resolution', 'Aspect ratio'], 'a hidden list from elsewhere hides exactly those fields');
+    assert.equal(external.meta.rows.find((row) => row.label === 'Megapixels').hidden, false, 'a derived row is its own field');
+
+    // A monbooru-tweaks:changed event carrying the list applies it too.
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('monbooru-tweaks:changed', { detail: { detailHiddenMeta: ['image-id'] } }));
+    });
+    await page.waitForFunction(() => document.querySelector('.mtm-meta-panel input[data-mtm-meta-field="image-id"]').checked === false, null, { timeout: 5000 });
+    const changed = await readDetail(page);
+    assert.deepEqual(changed.meta.labels.filter((label) => !changed.meta.visibleLabels.includes(label)), ['Image ID']);
+
+    // Clearing the stored list shows every field again.
+    await page.evaluate((key) => {
+      localStorage.removeItem(key);
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: null }));
+    }, HIDDEN_KEY);
+    await page.waitForFunction(() => document.querySelectorAll('.meta-table tr.mtm-meta-hidden').length === 0, null, { timeout: 5000 });
+    const cleared = await readDetail(page);
+    assert.equal(cleared.meta.menu.checked.every(Boolean), true, 'clearing the list switches every field back on');
+    assert.deepEqual(cleared.meta.visibleLabels, cleared.meta.labels);
+
+    // A plugin row arriving later gets its own switch, on by default.
+    await page.evaluate(() => {
+      const tbody = document.querySelector('.detail-meta-content > table.meta-table tbody');
+      const first = document.createElement('tr');
+      first.id = 'injected-rating';
+      first.innerHTML = '<th>Rating</th><td>safe</td>';
+      tbody.appendChild(first);
+    });
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.mtm-meta-title')).some((el) => el.textContent === 'Rating'), null, { timeout: 5000 });
+    const withPlugin = await readDetail(page);
+    assert.equal(withPlugin.meta.detailsOpen, true, 'a plugin row does not fold the card');
+    assert.equal(withPlugin.meta.menu.items.find((item) => item.title === 'Rating').checked, true, 'a new plugin row defaults on');
+    assert.equal(withPlugin.meta.visibleLabels.includes('Rating'), true);
+    assert.equal(withPlugin.meta.menuCount, 1, 'the panel is reused when rows change');
+
+    // Hide the plugin row, then replace it with a fresh node (HTMX swap):
+    // the new row is hidden straight away and stays hidden.
+    if ((await readDetail(page)).meta.menu.hidden) await page.click('.mtm-meta-gear');
+    await page.click('.mtm-meta-panel input[data-mtm-meta-field="rating"]');
+    await page.waitForFunction(() => {
+      const row = document.getElementById('injected-rating');
+      return !!(row && row.classList.contains('mtm-meta-hidden'));
+    }, null, { timeout: 5000 });
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '["rating"]');
+    await page.evaluate(() => {
+      const row = document.getElementById('injected-rating');
+      if (row) row.remove();
+    });
+    await page.waitForFunction(() => !Array.from(document.querySelectorAll('.mtm-meta-title')).some((el) => el.textContent === 'Rating'), null, { timeout: 5000 });
+    const removed = await readDetail(page);
+    assert.equal(removed.meta.menu.labels.includes('Rating'), false, 'the switch disappears with its row');
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), HIDDEN_KEY), '["rating"]', 'the saved choice stays for the row to return');
+    await page.evaluate(() => {
+      const tbody = document.querySelector('.detail-meta-content > table.meta-table tbody');
+      const again = document.createElement('tr');
+      again.id = 'injected-rating';
+      again.innerHTML = '<th>Rating</th><td>safe</td>';
+      tbody.appendChild(again);
+    });
+    await page.waitForFunction(() => {
+      const row = document.getElementById('injected-rating');
+      return !!(row && row.classList.contains('mtm-meta-hidden'));
+    }, null, { timeout: 5000 });
+    const returned = await readDetail(page);
+    assert.equal(returned.meta.menu.items.find((item) => item.title === 'Rating').checked, false, 'the swapped-in row comes back hidden with its switch off');
+
+    // Remove the plugin row and clear the saved choice for the tests below.
+    await page.evaluate((key) => {
+      const row = document.getElementById('injected-rating');
+      if (row) row.remove();
+      localStorage.removeItem(key);
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: null }));
+    }, HIDDEN_KEY);
+    await page.waitForFunction(() => document.querySelectorAll('.meta-table tr.mtm-meta-hidden').length === 0, null, { timeout: 5000 });
+
+    // The derived rows follow Resolution when it changes or disappears.
+    const swapResolution = (html) => page.evaluate((markup) => {
+      const content = document.querySelector('.detail-meta-content > table.meta-table tbody');
+      const current = Array.from(content.querySelectorAll('tr')).find((tr) => tr.querySelector(':scope > th') && tr.querySelector(':scope > th').textContent.trim() === 'Resolution');
+      if (current) {
+        if (markup === null) { current.remove(); return; }
+        current.outerHTML = markup;
+        return;
+      }
+      if (markup === null) return;
+      const typeRow = Array.from(content.querySelectorAll('tr')).find((tr) => tr.querySelector(':scope > th') && tr.querySelector(':scope > th').textContent.trim() === 'Type');
+      if (typeRow) typeRow.insertAdjacentHTML('afterend', markup);
+    }, html);
+    await swapResolution(null);
+    await page.waitForFunction(() => !document.querySelector('tr[data-mtm-meta-derived="aspect-ratio"]') && !document.querySelector('tr[data-mtm-meta-derived="megapixels"]'), null, { timeout: 5000 });
+    const noResolution = await readDetail(page);
+    assert.equal(noResolution.meta.derived['Aspect ratio'], undefined, 'Aspect ratio goes away with Resolution');
+    assert.equal(noResolution.meta.derived['Megapixels'], undefined, 'Megapixels goes away with Resolution');
+    assert.equal(noResolution.meta.menu.labels.includes('Aspect ratio'), false, 'its switches go too');
+    assert.equal(noResolution.meta.menu.labels.includes('Megapixels'), false);
+    assert.equal(noResolution.meta.derived['File name'], 'pic.png', 'File name is unaffected');
+
+    await swapResolution('<tr><th>Resolution</th><td>1920 &times; 1080</td></tr>');
+    await page.waitForFunction(() => {
+      const row = document.querySelector('tr[data-mtm-meta-derived="megapixels"]');
+      return !!(row && row.textContent.includes('2.07 MP'));
+    }, null, { timeout: 5000 });
+    const hd = await readDetail(page);
+    assert.equal(hd.meta.derived['Aspect ratio'], '1.78 : 1', 'Aspect ratio follows the new Resolution');
+    assert.equal(hd.meta.derived['Megapixels'], '2.07 MP', 'Megapixels follows the new Resolution');
+    assert.deepEqual(hd.meta.labels.slice(hd.meta.labels.indexOf('Resolution'), hd.meta.labels.indexOf('Resolution') + 3), ['Resolution', 'Aspect ratio', 'Megapixels'], 'the derived rows sit right under Resolution again');
+    assert.equal(hd.meta.menu.labels.includes('Aspect ratio') && hd.meta.menu.labels.includes('Megapixels'), true, 'the switches return with the rows');
+    assert.equal(hd.meta.menu.items.find((item) => item.title === 'Aspect ratio').checked, true);
+  });
+
   await t.test('keeps the right-column stack inside a phone viewport', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(fixture.url + 'images/1', { waitUntil: 'load' });
@@ -2184,6 +2526,19 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     assert.ok(opened.previews.count === 1 && opened.previews.inMedia, 'the phone page still shows the previews over the picture');
     assert.ok(opened.scrollWidth <= opened.viewportWidth + 1, 'the previews do not widen the phone page (' + opened.scrollWidth + 'px)');
     await page.click('.detail-topbar .mtm-settings-btn');
+
+    // The Metadata card's own gear opens its field switches inside the phone
+    // viewport too, flipping above the gear when little room is left below.
+    await page.click('.mtm-meta-gear');
+    const phoneMeta = await readDetail(page);
+    assert.equal(phoneMeta.meta.menu.hidden, false, 'the metadata switch panel opens on the phone too');
+    assert.equal(phoneMeta.meta.detailsOpen, true, 'opening it does not fold the Metadata card');
+    assert.ok(phoneMeta.meta.menu.rect.left >= -0.5 && phoneMeta.meta.menu.rect.right <= phoneMeta.viewportWidth + 0.5, 'the metadata panel stays inside the phone viewport (' + phoneMeta.meta.menu.rect.left.toFixed(1) + '..' + phoneMeta.meta.menu.rect.right.toFixed(1) + ')');
+    assert.ok(phoneMeta.meta.menu.rect.top >= -0.5 && phoneMeta.meta.menu.rect.bottom <= phoneMeta.viewportHeight + 0.5, 'the metadata panel stays inside the phone viewport height (' + phoneMeta.meta.menu.rect.top.toFixed(1) + '..' + phoneMeta.meta.menu.rect.bottom.toFixed(1) + ')');
+    assert.match(phoneMeta.meta.menu.maxHeight, /^[0-9]+px$/, 'its height is capped to the phone viewport');
+    assert.ok(phoneMeta.scrollWidth <= phoneMeta.viewportWidth + 1, 'the open metadata panel does not widen the page (' + phoneMeta.scrollWidth + 'px)');
+    await page.keyboard.press('Escape');
+    assert.equal((await readDetail(page)).meta.menu.hidden, true, 'Escape closes the metadata panel on the phone');
   });
 
   await t.test('reports no script errors during the detail-page run', async () => {

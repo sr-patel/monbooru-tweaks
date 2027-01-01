@@ -52,6 +52,14 @@ Moves tags, annotations and the other controls below the picture into the right 
 
 ---
 
+### Customisable metadata
+
+Adds a gear to the **Metadata** card that opens a switch for every row. Existing rows are on by default; switch off the ones you don't need and the choice is remembered and synced like the other settings. The card also gains **File name**, **Aspect ratio** and **Megapixels** rows worked out from **Path** and **Resolution**.
+
+![Metadata card with its field switches open on the demo](docs/screenshots/metadata-card.webp)
+
+---
+
 ### Prev / next previews
 
 Shows clickable previous and next thumbnails over the top corners of the picture and of Monbooru's full-screen viewer. **Preview size** sets how large they are.
