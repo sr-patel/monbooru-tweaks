@@ -384,6 +384,19 @@
   }
 
   function formatAspectRatio(width, height) {
+    // Reduce by the greatest common divisor so common shapes read as whole
+    // numbers (1920 x 1080 -> 16 : 9, 1200 x 800 -> 3 : 2). Odd sizes that
+    // still leave big numbers keep the decimal "x.xx : 1" form.
+    var x = width, y = height;
+    while (y) {
+      var t = x % y;
+      x = y;
+      y = t;
+    }
+    var g = x || 1;
+    var a = width / g;
+    var b = height / g;
+    if (a <= 32 && b <= 32) return a + ' : ' + b;
     return (width / height).toFixed(2) + ' : 1';
   }
 

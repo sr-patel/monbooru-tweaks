@@ -54,7 +54,7 @@ Moves tags, annotations and the other controls below the picture into the right 
 
 ### Customisable metadata
 
-Adds a gear to the **Metadata** card that opens a switch for every row. Monbooru's own rows are on by default; the rows Tweaks adds sit below a divider and start off, so the card matches stock Monbooru until you switch them on. The card gains **Folder** under **Path**, **File URL** under **Image ID**, **File name** under **Path**, and **Orientation**, **Aspect ratio** and **Megapixels** under **Resolution**. Choices are remembered and synced like the other settings.
+Adds a gear to the **Metadata** card that opens a switch for every row. Monbooru's own rows are on by default; the rows Tweaks adds sit below a divider and start off, so the card matches stock Monbooru until you switch them on. The card gains **Folder** under **Path**, **File URL** under **Image ID**, **File name** under **Path**, and **Orientation**, **Aspect ratio** (whole-number ratios like `16 : 9` when they reduce neatly, otherwise `x.xx : 1`) and **Megapixels** under **Resolution**. Choices are remembered and synced like the other settings.
 
 A reorder button beside the gear switches the same panel to a list of every field (hidden ones included). Drag a row by its grip, or use the up and down arrows, and the card follows the new order; **Reset order** puts Monbooru's own order back.
 

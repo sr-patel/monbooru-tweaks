@@ -2659,7 +2659,7 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     }, null, { timeout: 5000 });
     const hd = await readDetail(page);
     assert.equal(hd.meta.derived['Orientation'], 'Landscape', 'Orientation follows the new Resolution');
-    assert.equal(hd.meta.derived['Aspect ratio'], '1.78 : 1', 'Aspect ratio follows the new Resolution');
+    assert.equal(hd.meta.derived['Aspect ratio'], '16 : 9', 'Aspect ratio follows the new Resolution and reduces to whole numbers');
     assert.equal(hd.meta.derived['Megapixels'], '2.07 MP', 'Megapixels follows the new Resolution');
     assert.deepEqual(hd.meta.labels.slice(hd.meta.labels.indexOf('Resolution'), hd.meta.labels.indexOf('Resolution') + 4), ['Resolution', 'Orientation', 'Aspect ratio', 'Megapixels'], 'the derived rows sit right under Resolution again');
     assert.equal(hd.meta.menu.labels.includes('Orientation') && hd.meta.menu.labels.includes('Aspect ratio') && hd.meta.menu.labels.includes('Megapixels'), true, 'the switches return with the rows');
@@ -2677,12 +2677,15 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     };
     const portrait = await swapTo('<tr><th>Resolution</th><td>800 &times; 1200</td></tr>', 'Portrait');
     assert.equal(portrait.meta.derived['Orientation'], 'Portrait', 'a tall picture is Portrait');
-    assert.equal(portrait.meta.derived['Aspect ratio'], '0.67 : 1');
+    assert.equal(portrait.meta.derived['Aspect ratio'], '2 : 3', 'a tall picture reduces to 2 : 3');
     assert.equal(portrait.meta.derived['Megapixels'], '0.96 MP');
     const square = await swapTo('<tr><th>Resolution</th><td>500 &times; 500</td></tr>', 'Square');
     assert.equal(square.meta.derived['Orientation'], 'Square', 'an equal-sided picture is Square');
-    assert.equal(square.meta.derived['Aspect ratio'], '1.00 : 1');
+    assert.equal(square.meta.derived['Aspect ratio'], '1 : 1', 'a square reduces to 1 : 1');
     assert.equal(square.meta.derived['Megapixels'], '0.25 MP');
+    const odd = await swapTo('<tr><th>Resolution</th><td>1280 &times; 853</td></tr>', 'Landscape');
+    assert.equal(odd.meta.derived['Aspect ratio'], '1.50 : 1', 'a size that does not reduce to small whole numbers keeps the decimal form');
+    assert.equal(odd.meta.derived['Megapixels'], '1.09 MP');
 
     // File URL follows Image ID and goes away when Image ID is no longer a
     // plain number or disappears.
@@ -2714,7 +2717,7 @@ test('Monbooru Tweaks lays out the image detail page with a right-side work area
     const noId = await readDetail(page);
     assert.equal(noId.meta.labels.includes('File URL'), false, 'File URL goes away with Image ID');
     assert.equal(noId.meta.derived['File name'], 'pic.png', 'the other derived rows stay');
-    assert.equal(noId.meta.derived['Orientation'], 'Square');
+    assert.equal(noId.meta.derived['Orientation'], 'Landscape');
     await clearMetaPrefs(page);
   });
 
